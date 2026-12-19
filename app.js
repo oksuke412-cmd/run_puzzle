@@ -356,7 +356,7 @@ $('file').addEventListener('change', async () => {
   const my = ++job; fileName = f.name;
   $('pick').hidden = true; $('save').disabled = true; $('prev').textContent = '';
   try {
-    const data = /\.gpx$/i.test(f.name) ? await f.text() : await f.arrayBuffer();
+    const data = /\.(gpx|tcx)$/i.test(f.name) ? await f.text() : await f.arrayBuffer();
     parsed = Core.parseFile(f.name, data);
   } catch (e) { msg(e.message || 'ファイルを読めませんでした', true); return; }
   const t = parsed.moving || parsed.elapsed;

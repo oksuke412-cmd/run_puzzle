@@ -97,10 +97,34 @@
     return summarize(pts, hrs, null, 'gpx');
   }
 
+  // ---------------- TCX ----------------
+  function parseTCX(text) {
+    const pts = [], hrs = [];
+    const re = /<Trackpoint\b[^>]*>([\s\S]*?)<\/Trackpoint>/g;
+    let m;
+    while ((m = re.exec(text))) {
+      const b = m[1];
+      const la = /<LatitudeDegrees>([-\d.eE+]+)<\/LatitudeDegrees>/.exec(b), lo = /<LongitudeDegrees>([-\d.eE+]+)<\/LongitudeDegrees>/.exec(b);
+      if (!la || !lo) continue;
+      const t = /<Time>([^<]+)<\/Time>/.exec(b), hr = /<HeartRateBpm[^>]*>\s*<Value>(\d+)<\/Value>/.exec(b);
+      pts.push([+lo[1], +la[1], t ? Date.parse(t[1]) : null]);
+      if (hr) hrs.push(+hr[1]);
+    }
+    if (pts.length < 10) throw new Error('このTCXには位置情報がほとんどありません');
+    let moving = 0, dist = 0;
+    for (const lap of text.match(/<Lap\b[\s\S]*?<\/Lap>/g) || []) {
+      const tt = /<TotalTimeSeconds>([\d.]+)<\/TotalTimeSeconds>/.exec(lap), dm = /<DistanceMeters>([\d.]+)<\/DistanceMeters>/.exec(lap);
+      if (tt) moving += +tt[1]; if (dm) dist += +dm[1];
+    }
+    return summarize(pts, hrs, moving || dist ? { moving: moving || null, distance: dist || null } : null, 'tcx');
+  }
+
   function parseFile(name, data) {
+    const txt = () => typeof data === 'string' ? data : new TextDecoder().decode(data);
     if (/\.fit$/i.test(name)) return parseFIT(data);
-    if (/\.gpx$/i.test(name)) return parseGPX(typeof data === 'string' ? data : new TextDecoder().decode(data));
-    throw new Error('FITかGPXのファイルを選んでください');
+    if (/\.gpx$/i.test(name)) return parseGPX(txt());
+    if (/\.tcx$/i.test(name)) return parseTCX(txt());
+    throw new Error('FIT・GPX・TCXのどれかのファイルを選んでください');
   }
 
   function hav(a, b) {
@@ -291,6 +315,6 @@
     const p = Math.round(sec / (meters / 1000)); return Math.floor(p / 60) + ':' + String(p % 60).padStart(2, '0');
   }
 
-  const api = { parseFIT, parseGPX, parseFile, fitToPref, rankPrefs, fmtDur, fmtPace };
+  const api = { parseFIT, parseGPX, parseTCX, parseFile, fitToPref, rankPrefs, fmtDur, fmtPace };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Core = api;
 })(typeof self !== 'undefined' ? self : this);

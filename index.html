@@ -76,8 +76,8 @@ input[type=file]{font:inherit;font-size:15px;max-width:100%}
  <div class="wrap">
   <div id="add" hidden>
    <h2>記録を追加</h2>
-   <p class="hint">COROSのアプリで記録を開き、右上の「…」から書き出したFITかGPXのファイルを選びます。</p>
-   <div class="row"><input id="file" type="file" accept=".fit,.gpx,application/octet-stream,application/gpx+xml"></div>
+   <p class="hint">ランニングアプリや時計のアプリで、走った記録を書き出したファイル（FIT・GPX・TCX）を選びます。タイムやペースが正確になるので、選べるならFITがおすすめです。</p>
+   <div class="row"><input id="file" type="file" accept=".fit,.gpx,.tcx,application/octet-stream,application/gpx+xml,application/vnd.garmin.tcx+xml"></div>
    <p id="addMsg"></p>
    <div class="row" id="progRow" hidden><div class="bar"><i id="prog"></i></div><span id="progTxt" style="font-size:14px;color:var(--soft)"></span></div>
    <div id="pick" hidden>
