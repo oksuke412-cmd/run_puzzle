@@ -1,10 +1,12 @@
 // app.js — 画面、保存、実績と演出
 {
 const NS = 'http://www.w3.org/2000/svg';
-const KEY = 'prefpuzzle.runs.v1', SEEN = 'prefpuzzle.seen.v1';
+const DATA_KEY = 'prefpuzzle.data', OLD_KEY = 'prefpuzzle.runs.v1', SEEN = 'prefpuzzle.seen.v1', INST = 'prefpuzzle.install.closed';
+const DATA_VERSION = 2;
 const $ = id => document.getElementById(id);
 const REG = Ach.REG;
 const FONT = '"Zen Kaku Gothic New","Hiragino Sans","Yu Gothic",sans-serif';
+const WEAK = 0.026;            // これより判定のずれが大きいと「どの県にもあまり似ていない」
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const merc = lat => Math.log(Math.tan(Math.PI / 4 + lat * Math.PI / 360)) * 180 / Math.PI;
 const MP = ([lon, lat]) => [(lon - 128.4) * 10, -(merc(lat) - merc(45.8)) * 10];   // 日本地図の座標
@@ -15,15 +17,51 @@ const lineD = (pts, P) => 'M' + pts.map(p => P(p).map(v => v.toFixed(2)).join(',
 const ymd = ms => { const d = new Date(ms); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
 const wait = ms => new Promise(r => setTimeout(r, ms));
 const hav = (a, b) => Math.hypot((a[0] - b[0]) * 111320 * Math.cos((a[1] + b[1]) * Math.PI / 360), (a[1] - b[1]) * 110574);
+const stars = n => '★'.repeat(n) + '☆'.repeat(5 - n);
 
-let prefs = [], runs = [], byPref = new Map(), sel = null, unlocked = new Map();
+// data = { version, runs:[...], rep:{県id: 記録id}, lastBackup, sinceBackup, lastNudge }
+let prefs = [], data = null, byPref = new Map(), reps = [], sel = null, unlocked = new Map();
+const runs = () => data.runs;
+const prefOf = id => prefs.find(p => p.id === id);
 
-// ---------- 保存 ----------
-function saveRuns() { try { localStorage.setItem(KEY, JSON.stringify(runs)); return true; } catch (e) { return false; } }
-function loadStored() { try { const s = localStorage.getItem(KEY); return s ? JSON.parse(s) : null; } catch (e) { return null; } }
+// ---------- 保存とデータ形式の移行 ----------
+// 形式が変わったら migrate に1段足す。古いバックアップも同じ道を通って新しい形になる
+function migrate(raw) {
+  let d = raw;
+  if (Array.isArray(d)) d = { version: 1, runs: d };                // 初期の形式（記録の配列だけ）
+  if (!d || !Array.isArray(d.runs)) throw new Error('形式が違います');
+  if (!d.version || d.version < 2) {
+    d = { version: 2, runs: d.runs.map(r => ({ ...r, has_time: r.has_time !== false && !!r.start })), rep: {}, lastBackup: 0, sinceBackup: d.runs.length, lastNudge: 0 };
+  }
+  d.rep = d.rep || {};
+  d.runs = d.runs.filter(r => r && r.pref_id && Array.isArray(r.fitted) && Array.isArray(r.track));
+  d.runs.forEach(r => { if (!r.id) r.id = 'r' + Math.random().toString(36).slice(2, 10); });
+  return d;
+}
+function save() { try { localStorage.setItem(DATA_KEY, JSON.stringify(data)); return true; } catch (e) { return false; } }
+function load() {
+  try {
+    const s = localStorage.getItem(DATA_KEY); if (s) return migrate(JSON.parse(s));
+    const old = localStorage.getItem(OLD_KEY); if (old) { const d = migrate(JSON.parse(old)); localStorage.setItem(DATA_KEY, JSON.stringify(d)); localStorage.removeItem(OLD_KEY); return d; }
+  } catch (e) {}
+  return migrate({ version: DATA_VERSION, runs: [] });
+}
 function loadSeen() { try { const s = localStorage.getItem(SEEN); return s ? new Set(JSON.parse(s)) : null; } catch (e) { return null; } }
 function saveSeen(set) { try { localStorage.setItem(SEEN, JSON.stringify([...set])); } catch (e) {} }
-function index() { byPref = new Map(); for (const r of runs) byPref.set(r.pref_id, r); unlocked = Ach.evaluate(runs, prefs); }
+
+// 実際に走った場所の県（軌跡のスタート地点）
+function inRing(x, y, r) { let c = false; for (let i = 0, j = r.length - 1; i < r.length; j = i++) { const [xi, yi] = r[i], [xj, yj] = r[j]; if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) c = !c; } return c; }
+function realPref(pt) { for (const p of prefs) { if (p.inset) continue; for (const pl of p.polys) if (inRing(pt[0], pt[1], pl[0])) return p.id; } return null; }
+
+const sorted = list => [...list].sort((a, b) => Ach.startOf(b) - Ach.startOf(a));   // 新しい順
+function index() {
+  byPref = new Map();
+  for (const r of runs()) if (r.real_pref === undefined) r.real_pref = realPref(r.track[0]);
+  for (const r of sorted(runs())) if (!byPref.has(r.pref_id)) byPref.set(r.pref_id, r);   // 代表：指定がなければいちばん新しい記録
+  for (const [pid, rid] of Object.entries(data.rep)) { const r = runs().find(x => x.id === rid && x.pref_id === +pid); if (r) byPref.set(+pid, r); }
+  reps = [...byPref.values()];
+  unlocked = Ach.evaluate(runs(), prefs);
+}
 
 // ---------- 地図 ----------
 function drawMap() {
@@ -48,14 +86,19 @@ function drawMap() {
 }
 $('map').addEventListener('click', e => { if (pressed) { pressed = false; return; } const t = e.target.closest('.p'); if (t) select(+t.dataset.id); });
 $('map').addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.classList.contains('p')) { e.preventDefault(); select(+e.target.dataset.id); } });
-
 // 長押しで線画モード（隠し機能）
 let pressT = null, pressed = false;
 $('map').addEventListener('pointerdown', () => { clearTimeout(pressT); pressT = setTimeout(() => { pressed = true; const on = $('map').classList.toggle('line'); toast(on ? '線画モード' : '線画モードを終了'); }, 650); });
 for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) $('map').addEventListener(ev, () => clearTimeout(pressT));
 $('map').addEventListener('contextmenu', e => e.preventDefault());
 
-function toast(t) { const x = $('toast'); x.textContent = t; x.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => x.hidden = true, 1800); }
+// 下に出る短いお知らせ。action=[ラベル, 関数] で1つだけボタンを付けられる
+function toast(t, action, ms) {
+  const x = $('toast'); $('toastTxt').textContent = t;
+  x.querySelectorAll('button').forEach(b => b.remove());
+  if (action) { const b = h('button', { type: 'button' }, action[0]); b.addEventListener('click', () => { x.hidden = true; action[1](); }); x.append(b); }
+  x.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => x.hidden = true, ms || 1800);
+}
 
 function miniSvg(rings, line, pad, bar) {
   const all = rings.flat().concat(line || []);
@@ -71,33 +114,87 @@ function miniSvg(rings, line, pad, bar) {
   return svg;
 }
 const fig = (svg, cap) => { const f = h('figure'); f.append(svg, h('figcaption', {}, cap)); return f; };
+const stats = r => [['距離', r.distance_km + ' km'], [r.moving ? 'タイム' : '経過時間', r.moving || r.elapsed || '–'], ['平均ペース', r.pace ? r.pace + ' /km' : '–'], ['平均心拍', r.avg_hr ? r.avg_hr + ' bpm' : '–']];
+function ranksList(rank) { const ol = h('ol', { className: 'ranks' }); (rank || []).slice(0, 3).forEach((x, i) => ol.append(h('li', {}, `${i + 1}位 ${x.name}`))); return ol; }
 
-function select(id) {
+// ---------- 県の詳細（同じ県の記録を横スクロールで見られる） ----------
+function select(id, runId) {
   sel = id;
   document.querySelectorAll('#map .p').forEach(p => p.classList.toggle('sel', +p.dataset.id === id));
-  const pr = prefs.find(p => p.id === id), r = byPref.get(id), d = $('detail'); d.textContent = '';
-  d.append(h('h2', {}, pr.name));
-  if (!r) { d.append(h('p', { className: 'sub' }, 'まだのピースです。「＋ 記録を追加」から埋められます。')); return; }
-  d.append(h('p', { className: 'sub' }, `${r.date}　${r.title}`));
-  const m = h('div', { className: 'minis' });
-  m.append(fig(miniSvg(pr.polys.flat(), r.fitted, 10, 0), '県の形にはめた軌跡'), fig(miniSvg([], r.track, 14, 1), '実際に走った道'));
-  d.append(m);
-  const dl = h('dl', { className: 'stats' });
-  for (const [k, v] of stats(r)) { const w = h('div'); w.append(h('dt', {}, k), h('dd', {}, v)); dl.append(w); }
-  d.append(dl);
-  d.append(h('p', { className: 'fitnote' }, `実際の約${Math.round(r.fit.scale)}倍に拡大し、${Math.abs(r.fit.rotation_deg).toFixed(1)}°${r.fit.rotation_deg >= 0 ? '左' : '右'}に回して重ねています。海岸線とのずれは平均${(+r.fit.error_km).toFixed(1)} km。`));
-  const row = h('div', { className: 'row' });
-  const img = h('button', { type: 'button', id: 'cardImg' }, '記念画像を保存');
-  img.addEventListener('click', () => saveImage(pieceCard(r, pr), `ランパズル_${pr.name}_${r.date}.png`));
-  const del = h('button', { type: 'button', className: 'sub', id: 'del' }, 'この記録を消す');
-  del.addEventListener('click', () => {
-    if (!confirm(`${pr.name}の記録（${r.date}）を消します。元に戻せません。`)) return;
-    runs = runs.filter(x => x.id !== r.id); saveRuns(); index(); refresh(); select(id);
-  });
-  row.append(img, del); d.append(row);
+  const pr = prefOf(id), rep = byPref.get(id), d = $('detail'); d.textContent = '';
+  const head = h('div', { className: 'head' }); head.append(h('h2', {}, pr.name), h('span', { className: 'stars', title: '形の難しさ' }, stars(pr.diff || 3)));
+  d.append(head);
+  if (!rep) { d.append(h('p', { className: 'sub' }, `まだのピースです。形の難しさは★${pr.diff || 3}。「＋ 記録を追加」から埋められます。`)); return; }
+  const list = [rep, ...sorted(runs().filter(r => r.pref_id === id && r !== rep))];
+  const hist = h('div', { className: 'hist' });
+  for (const r of list) hist.append(runCard(r, pr, r === rep));
+  d.append(hist);
+  if (list.length > 1) {
+    const nav = h('div', { className: 'hnav' });
+    const prev = h('button', { type: 'button', className: 'sub', id: 'hPrev', ariaLabel: '前の記録' }, '‹'), next = h('button', { type: 'button', className: 'sub', id: 'hNext', ariaLabel: '次の記録' }, '›');
+    const pos = h('span', { className: 'note' }, `1 / ${list.length}　横にスクロールすると、この県の記録が全部見られます`);
+    const go = k => { const w = hist.clientWidth + 16; hist.scrollTo({ left: Math.max(0, Math.min(list.length - 1, Math.round(hist.scrollLeft / w) + k)) * w, behavior: 'smooth' }); };
+    prev.addEventListener('click', () => go(-1)); next.addEventListener('click', () => go(1));
+    hist.addEventListener('scroll', () => { pos.textContent = `${Math.round(hist.scrollLeft / (hist.clientWidth + 16)) + 1} / ${list.length}`; }, { passive: true });
+    hist.addEventListener('keydown', e => { if (e.key === 'ArrowLeft') go(-1); if (e.key === 'ArrowRight') go(1); });
+    hist.tabIndex = 0;
+    nav.append(prev, next, pos); d.append(nav);
+    if (runId) { const i = list.findIndex(r => r.id === runId); if (i > 0) requestAnimationFrame(() => { hist.scrollLeft = i * (hist.clientWidth + 16); }); }
+  }
   if (innerWidth < 860) d.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 }
-const stats = r => [['距離', r.distance_km + ' km'], [r.moving ? 'タイム' : '経過時間', r.moving || r.elapsed || '–'], ['平均ペース', r.pace ? r.pace + ' /km' : '–'], ['平均心拍', r.avg_hr ? r.avg_hr + ' bpm' : '–']];
+
+function runCard(r, pr, isRep) {
+  const a = h('article');
+  const sub = h('p', { className: 'sub' }, `${r.date}　${r.title}`); if (isRep) sub.append(h('span', { className: 'rep' }, '代表'));
+  a.append(sub);
+  const m = h('div', { className: 'minis' });
+  m.append(fig(miniSvg(pr.polys.flat(), r.fitted, 10, 0), '県の形にはめた軌跡'), fig(miniSvg([], r.track, 14, 1), '実際に走った道'));
+  a.append(m);
+  const dl = h('dl', { className: 'stats' });
+  for (const [k, v] of stats(r)) { const w = h('div'); w.append(h('dt', {}, k), h('dd', {}, v)); dl.append(w); }
+  a.append(dl);
+  if (r.rank && r.rank.length) { a.append(h('p', { className: 'fitnote', style: 'margin-bottom:0' }, 'この絵の県判定')); a.append(ranksList(r.rank)); }
+  a.append(h('p', { className: 'fitnote' }, `実際の約${Math.round(r.fit.scale)}倍に拡大し、${Math.abs(r.fit.rotation_deg).toFixed(1)}°${r.fit.rotation_deg >= 0 ? '左' : '右'}に回して重ねています。海岸線とのずれは平均${(+r.fit.error_km).toFixed(1)} km。`));
+  const row = h('div', { className: 'row' });
+  if (!isRep) { const b = h('button', { type: 'button' }, 'この記録を代表にする'); b.addEventListener('click', () => { data.rep[pr.id] = r.id; save(); index(); refresh(); select(pr.id); toast('代表を切り替えました'); }); row.append(b); }
+  const img = h('button', { type: 'button', className: isRep ? '' : 'sub' }, '記念画像を保存');
+  img.addEventListener('click', () => saveImage(pieceCard(r, pr), `ランパズル_${pr.name}_${r.date}.png`));
+  const mv = h('button', { type: 'button', className: 'sub' }, '別の県に付け替える'); mv.addEventListener('click', () => moveRun(r));
+  const del = h('button', { type: 'button', className: 'sub' }, 'この記録を消す'); del.addEventListener('click', () => removeRun(r));
+  row.append(img, mv, del); a.append(row);
+  return a;
+}
+
+// 消す（数秒だけ元に戻せる）
+function removeRun(r) {
+  const before = JSON.stringify(data), pid = r.pref_id;
+  data.runs = runs().filter(x => x.id !== r.id);
+  if (data.rep[pid] === r.id) delete data.rep[pid];
+  save(); index(); refresh(); select(pid);
+  toast(`${r.pref}の記録（${r.date}）を消しました`, ['元に戻す', () => { data = JSON.parse(before); save(); index(); refresh(); select(pid, r.id); toast('元に戻しました'); }], 7000);
+}
+
+// 別の県に付け替える
+async function moveRun(r) {
+  const s = h('select', { id: 'moveTo' });
+  prefs.forEach(p => s.append(h('option', { value: p.id }, p.name + (p.id === r.pref_id ? '（いまの県）' : ''))));
+  s.value = String(r.rank && r.rank[0] && r.rank[0].id !== r.pref_id ? r.rank[0].id : r.pref_id);
+  const box = h('div', { className: 'row' }); box.append(s);
+  const ok = await dialog('記録の付け替え', '別の県に付け替える', `${r.date}「${r.title}」を、どの県のピースにしますか？`, null, [], box, '付け替える');
+  if (!ok) return;
+  const to = prefOf(+s.value); if (!to || to.id === r.pref_id) return;
+  toast(to.name + 'の形に合わせています…', null, 60000);
+  let f;
+  try { f = await work({ cmd: 'fit', points: r.track, pref: to }); } catch (e) { toast('付け替えに失敗しました'); return; }
+  const from = r.pref_id;
+  Object.assign(r, { pref_id: to.id, pref: to.name, fitted: f.fitted, score: +f.score.toFixed(4), fit: { scale: +f.scale.toFixed(1), rotation_deg: +f.rotation_deg.toFixed(1), error_km: +f.error_km.toFixed(1) } });
+  if (r.title === prefOf(from).name + '一周') r.title = to.name + '一周';
+  if (data.rep[from] === r.id) delete data.rep[from];
+  data.rep[to.id] = r.id;
+  save(); index(); refresh(); select(to.id); toast(to.name + 'に付け替えました');
+  await celebrate(newlyUnlocked(), 'run', r);
+}
 
 function drawChips() {
   const root = $('regions'); root.textContent = '';
@@ -105,7 +202,8 @@ function drawChips() {
     const s = h('div', { className: 'reg' + (unlocked.has('reg' + i) ? ' gold' : '') }); s.append(h('h3', {}, name));
     const c = h('div', { className: 'chips' });
     for (const id of ids) {
-      const pr = prefs.find(p => p.id === id), b = h('button', { type: 'button', id: 'chip-' + id, className: byPref.has(id) ? 'd' : '' }, pr.name);
+      const pr = prefOf(id), b = h('button', { type: 'button', id: 'chip-' + id, className: byPref.has(id) ? 'd' : '' }, pr.name);
+      b.append(h('small', { ariaLabel: '難しさ' + pr.diff }, '★' + pr.diff));
       b.addEventListener('click', () => { select(id); $('map').scrollIntoView({ behavior: 'smooth', block: 'start' }); });
       c.append(b);
     }
@@ -135,9 +233,9 @@ function drawAch() {
 
 function drawHall() {
   const root = $('hallList'); root.textContent = '';
-  for (const [k, r, f] of Ach.hall(runs)) {
+  for (const [k, r, f] of Ach.hall(runs())) {
     const li = h('li'); li.append(h('span', {}, k));
-    if (r) { li.append(h('b', {}, f(r)), h('i', {}, `${r.pref}　${r.date}`)); } else li.append(h('b', {}, '–'));
+    if (r) li.append(h('b', {}, f(r)), h('i', {}, `${r.pref}　${r.date}`)); else li.append(h('b', {}, '–'));
     root.append(li);
   }
 }
@@ -145,14 +243,14 @@ function drawHall() {
 function refresh() {
   document.body.classList.toggle('gold', unlocked.has('n47'));
   $('nDone').firstChild.textContent = byPref.size;
-  $('nKm').firstChild.textContent = runs.reduce((s, r) => s + (+r.distance_km || 0), 0).toFixed(1);
+  $('nKm').firstChild.textContent = runs().reduce((s, r) => s + (+r.distance_km || 0), 0).toFixed(1);
   $('replay').disabled = byPref.size < 10; $('replayNote').hidden = byPref.size >= 10;
   drawMap(); drawChips(); drawAch(); drawHall();
 }
 
 // ---------- 演出 ----------
 let fxRun = 0;
-async function sakura(count, seconds) {             // 桜吹雪
+async function sakura(count, seconds) {             // 桜吹雪（金色モードでは金の紙吹雪）
   if (calm || !count) return;
   const cv = $('fx'), my = ++fxRun; cv.hidden = false;
   const dpr = Math.min(devicePixelRatio || 1, 2), W = innerWidth, H = innerHeight;
@@ -177,40 +275,45 @@ async function sakura(count, seconds) {             // 桜吹雪
   if (my === fxRun) { g.clearRect(0, 0, W, H); cv.hidden = true; }
 }
 
+// お祝い・確認の窓。okLabel を渡すと「やめる」付きの確認になり、true/false を返す
 const KIND = { goal: '目標達成', secret: '隠し実績を解除', dist: '描いた距離' };
-function dialog(kind, name, msg, list, extraBtns) {
+function dialog(kind, name, msg, list, extraBtns, extraEl, okLabel) {
   return new Promise(res => {
     $('celKind').textContent = kind; $('celName').textContent = name; $('celMsg').textContent = msg;
     const ul = $('celList'); ul.textContent = ''; ul.hidden = !list || !list.length;
     (list || []).forEach(t => ul.append(h('li', {}, t)));
+    const ex = $('celExtra'); ex.textContent = ''; if (extraEl) ex.append(extraEl);
     const btns = $('celBtns'); btns.textContent = '';
-    for (const [label, fn, sub] of (extraBtns || [])) { const b = h('button', { type: 'button', className: sub ? 'sub' : '' }, label); b.addEventListener('click', fn); btns.append(b); }
-    const ok = h('button', { type: 'button', id: 'celOk' }, '閉じる'); btns.append(ok);
+    const close = v => { $('cel').hidden = true; res(v); };
+    for (const [label, fn, sub] of (extraBtns || [])) { const b = h('button', { type: 'button', className: sub ? 'sub' : '' }, label); b.addEventListener('click', () => { if (fn() === true) close(true); }); btns.append(b); }
+    if (okLabel) { const c = h('button', { type: 'button', className: 'sub', id: 'celCancel' }, 'やめる'); c.addEventListener('click', () => close(false)); btns.append(c); }
+    const ok = h('button', { type: 'button', id: 'celOk' }, okLabel || '閉じる'); ok.addEventListener('click', () => close(true)); btns.append(ok);
     $('cel').hidden = false; ok.focus();
-    ok.addEventListener('click', () => { $('cel').hidden = true; res(); }, { once: true });
   });
 }
 
 async function celebrate(ids, mode, rec) {
   const defs = ids.map(id => Ach.DEFS.find(d => d.id === id)).filter(Boolean).sort((a, b) => a.tier - b.tier);
-  if (!defs.length) return;
-  if (mode === 'import') {
-    sakura(60, 2);
-    await dialog('実績', `${defs.length}個の実績を取得`, 'バックアップから戻した記録で、次の実績を達成しています。', defs.map(d => d.name));
-    return;
+  if (defs.length) {
+    if (mode === 'import' || mode === 'update') {
+      sakura(60, 2);
+      await dialog('実績', `${defs.length}個の実績を取得`, mode === 'update' ? 'アップデートで実績の条件が変わり、次の実績を達成しました。' : '読み込んだ記録で、次の実績を達成しています。', defs.map(d => d.name));
+    } else {
+      const finale = defs.find(d => d.id === 'n47');
+      for (const d of defs.filter(x => x.id !== 'n47')) {
+        sakura([0, 0, 50, 110, 180][d.tier] || 0, d.tier * 1.2);
+        await dialog(KIND[d.cat], d.name, d.msg);
+      }
+      if (finale) await grandFinale(rec);
+    }
   }
-  const finale = defs.find(d => d.id === 'n47');
-  for (const d of defs.filter(x => x.id !== 'n47')) {
-    sakura([0, 0, 50, 110, 180][d.tier] || 0, d.tier * 1.2);
-    await dialog(KIND[d.cat], d.name, d.msg);
-  }
-  if (finale) await grandFinale(rec);
+  if (mode === 'run') await nudgeBackup();
 }
 
-// 走った日付の順に軌跡を描き直す（ふりかえり再生・フィナーレ共通）
+// 日付の順に代表の軌跡を描き直す（ふりかえり再生・フィナーレ共通）
 let skipping = false;
 async function replay(perPiece) {
-  const svg = $('map'), order = [...runs].sort((a, b) => Ach.startOf(a) - Ach.startOf(b));
+  const svg = $('map'), order = [...reps].sort((a, b) => Ach.startOf(a) - Ach.startOf(b));
   skipping = false; $('skip').hidden = false;
   svg.scrollIntoView({ behavior: calm ? 'auto' : 'smooth', block: 'start' });
   await wait(400);
@@ -232,24 +335,38 @@ async function replay(perPiece) {
   svg.classList.remove('replaying'); $('skip').hidden = true;
 }
 $('skip').addEventListener('click', () => { skipping = true; });
-$('replay').addEventListener('click', async () => { $('replay').disabled = true; await replay(Math.max(120, Math.min(600, 12000 / runs.length))); $('replay').disabled = byPref.size < 10; });
+$('replay').addEventListener('click', async () => { $('replay').disabled = true; await replay(Math.max(120, Math.min(600, 12000 / reps.length))); $('replay').disabled = byPref.size < 10; });
 
+function journey() {
+  const order = [...reps].sort((a, b) => Ach.startOf(a) - Ach.startOf(b));
+  const first = Ach.firsts(runs())[0], last = order[order.length - 1];
+  const days = first && last ? Math.round((Ach.startOf(last) - Ach.startOf(first)) / 86400000) + 1 : 0;
+  return { order, first, last, days, km: runs().reduce((s, r) => s + (+r.distance_km || 0), 0).toFixed(1) };
+}
 async function grandFinale(rec) {
   document.body.classList.remove('gold');
   await replay(260);
   document.body.classList.add('gold');
-  const order = [...runs].sort((a, b) => Ach.startOf(a) - Ach.startOf(b));
-  const first = order[0], last = order[order.length - 1], piece = rec || last;
-  const days = Math.round((Ach.startOf(last) - Ach.startOf(first)) / 86400000) + 1;
-  const km = runs.reduce((s, r) => s + (+r.distance_km || 0), 0).toFixed(1);
+  const j = journey(), piece = rec || j.last;
   sakura(260, 9);
-  await dialog('グランドフィナーレ', '全47都道府県 走破', `最後のピースは${piece.pref}。最初の${first.pref}（${first.date}）から${days}日、合計${km} kmで日本地図が完成しました。`, null, [['走破証明書を保存', () => saveCert(), true]]);
+  await dialog('グランドフィナーレ', '全47都道府県 走破', `最後にはめたのは${piece.pref}のピース。最初の記録（${j.first.date}）から${j.days}日、合計${j.km} kmで日本地図が完成しました。`, null, [['走破証明書を保存', () => { saveCert(); }, true]]);
+}
+
+// バックアップの声かけ：前回から3本以上増えた、または30日たった
+async function nudgeBackup() {
+  const now = Date.now(), DAY = 86400000;
+  if (!runs().length) return;
+  const due = data.sinceBackup >= 3 || (now - (data.lastBackup || 0) > 30 * DAY && now - (data.lastNudge || 0) > 30 * DAY);
+  if (!due || now - (data.lastNudge || 0) < DAY) return;
+  data.lastNudge = now; save();
+  const ok = await dialog('バックアップ', 'バックアップしておきませんか？', `前回のバックアップから${data.sinceBackup}本の記録が増えています。機種変更やブラウザのデータ削除で消えないように、ファイルに書き出しておくと安心です。`, null, [], null, '書き出す');
+  if (ok) exportBackup();
 }
 
 // ---------- 画像 ----------
-const C = { bg: '#cfe7ee', ink: '#0a2730', soft: '#4d6b74', piece: '#ffffff', edge: '#8fb2bb', done: '#ff5a36', gold: '#e8a800' };
-function fitInto(points, x, y, w, hgt, keepLat) {      // 経緯度 → 枠内の座標
-  const lat0 = keepLat || points.reduce((s, p) => s + p[1], 0) / points.length, k = Math.cos(lat0 * Math.PI / 180);
+const C = { bg: '#cfe7ee', ink: '#0a2730', soft: '#4d6b74', edge: '#8fb2bb', done: '#ff5a36', gold: '#e8a800' };
+function fitInto(points, x, y, w, hgt) {
+  const lat0 = points.reduce((s, p) => s + p[1], 0) / points.length, k = Math.cos(lat0 * Math.PI / 180);
   const xs = points.map(p => p[0] * k), ys = points.map(p => p[1]);
   const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
   const S = Math.min(w / (x1 - x0), hgt / (y1 - y0)), ox = x + (w - (x1 - x0) * S) / 2, oy = y + (hgt - (y1 - y0) * S) / 2;
@@ -259,6 +376,12 @@ function poly(g, rings, P, fill, stroke, lw) { g.beginPath(); for (const r of ri
 function line(g, pts, P, color, lw) { g.beginPath(); pts.forEach((p, i) => { const [a, b] = P(p); i ? g.lineTo(a, b) : g.moveTo(a, b); }); g.strokeStyle = color; g.lineWidth = lw; g.lineJoin = 'round'; g.lineCap = 'round'; g.stroke(); }
 function canvas(w, hgt) { const c = document.createElement('canvas'); c.width = w; c.height = hgt; return [c, c.getContext('2d')]; }
 function text(g, t, x, y, size, weight, color, align) { g.font = `${weight} ${size}px ${FONT}`; g.fillStyle = color; g.textAlign = align || 'left'; g.fillText(t, x, y); }
+function japanFrame(x, y, w, hgt) {
+  const all = prefs.flatMap(p => p.polys.flat()).flat().map(q => MP(q));
+  const x0 = Math.min(...all.map(p => p[0])), x1 = Math.max(...all.map(p => p[0])), y0 = Math.min(...all.map(p => p[1])), y1 = Math.max(...all.map(p => p[1]));
+  const S = Math.min(w / (x1 - x0), hgt / (y1 - y0)), ox = x + (w - (x1 - x0) * S) / 2, oy = y + (hgt - (y1 - y0) * S) / 2;
+  return q => { const [a, b] = MP(q); return [ox + (a - x0) * S, oy + (b - y0) * S]; };
+}
 
 function pieceCard(r, pr) {
   const [c, g] = canvas(1080, 1350), acc = document.body.classList.contains('gold') ? C.gold : C.done;
@@ -271,11 +394,26 @@ function pieceCard(r, pr) {
   poly(g, rings, A.P, '#eef6f8', C.edge, 2); line(g, r.fitted, A.P, acc, 5);
   const B = fitInto(r.track, 580, 290, 410, 520);
   line(g, r.track, B.P, acc, 5);
-  const px = B.S / 111.32;
-  g.fillStyle = C.ink; g.fillRect(600, 850, px, 5); text(g, '1 km', 600, 838, 24, 700, C.ink);
+  g.fillStyle = C.ink; g.fillRect(600, 850, B.S / 111.32, 5); text(g, '1 km', 600, 838, 24, 700, C.ink);
   text(g, '県の形にはめた軌跡', 90, 885, 24, 500, C.soft); text(g, '実際に走った道', 1000, 885, 24, 500, C.soft, 'right');
   stats(r).forEach(([k, v], i) => { const x = 72 + (i % 2) * 480, y = 990 + Math.floor(i / 2) * 140; text(g, k, x, y, 28, 500, C.soft); text(g, v, x, y + 62, 56, 700, C.ink); });
   text(g, `都道府県ランパズル　${byPref.size} / 47`, 1008, 1300, 28, 700, acc, 'right');
+  return c;
+}
+
+function progressImage() {
+  const [c, g] = canvas(1080, 1350), acc = document.body.classList.contains('gold') ? C.gold : C.done;
+  g.fillStyle = C.bg; g.fillRect(0, 0, 1080, 1350);
+  text(g, '都道府県ランパズル', 72, 120, 64, 900, C.ink);
+  text(g, `${ymd(Date.now())} 時点`, 76, 172, 30, 500, C.soft);
+  const P = japanFrame(40, 200, 1000, 860);
+  for (const p of prefs) poly(g, p.polys.flat(), P, byPref.has(p.id) ? acc : '#ffffff', byPref.has(p.id) ? '#b8341a' : C.edge, 1.2);
+  for (const r of reps) line(g, r.fitted, P, '#ffffff', 1.6);
+  const done = REG.map(([n, ids], i) => [n, ids.filter(id => byPref.has(id)).length, ids.length]);
+  text(g, `${byPref.size}`, 72, 1180, 120, 900, acc); text(g, '/ 47 ピース', 72 + (byPref.size >= 10 ? 150 : 80), 1180, 40, 700, C.soft);
+  text(g, `${runs().reduce((s, r) => s + (+r.distance_km || 0), 0).toFixed(1)} km`, 1008, 1180, 64, 700, C.ink, 'right');
+  text(g, '描いた距離の合計', 1008, 1110, 26, 500, C.soft, 'right');
+  done.forEach(([n, k, all], i) => { const x = 72 + (i % 4) * 240, y = 1245 + Math.floor(i / 4) * 44; text(g, `${n} ${k}/${all}`, x, y, 24, k === all ? 700 : 500, k === all ? '#c48a00' : C.ink); });
   return c;
 }
 
@@ -286,19 +424,12 @@ function certificate() {
   g.strokeStyle = '#c48a00'; g.lineWidth = 6; g.strokeRect(30, 30, 1020, 1290);
   text(g, '全47都道府県 走破', 540, 140, 84, 900, '#3a2a00', 'center');
   text(g, '都道府県ランパズル 走破証明書', 540, 196, 30, 700, '#8a6500', 'center');
-  // 地図
-  const all = prefs.flatMap(p => p.polys.flat()).flat().map(([lo, la]) => MP([lo, la]));
-  const x0 = Math.min(...all.map(p => p[0])), x1 = Math.max(...all.map(p => p[0])), y0 = Math.min(...all.map(p => p[1])), y1 = Math.max(...all.map(p => p[1]));
-  const S = Math.min(980 / (x1 - x0), 560 / (y1 - y0)), ox = 50 + (980 - (x1 - x0) * S) / 2, oy = 230 + (560 - (y1 - y0) * S) / 2;
-  const P = q => { const [a, b] = MP(q); return [ox + (a - x0) * S, oy + (b - y0) * S]; };
+  const P = japanFrame(50, 230, 980, 560);
   for (const p of prefs) poly(g, p.polys.flat(), P, C.gold, '#a87800', 1.2);
-  for (const r of runs) line(g, r.fitted, P, '#ffffff', 1.6);
-  const order = [...runs].sort((a, b) => Ach.startOf(a) - Ach.startOf(b));
-  const first = order[0], last = order[order.length - 1];
-  const days = Math.round((Ach.startOf(last) - Ach.startOf(first)) / 86400000) + 1;
-  const km = runs.reduce((s, r) => s + (+r.distance_km || 0), 0).toFixed(1);
-  [['合計距離', km + ' km', 90], ['期間', `${first.date} 〜 ${last.date}`, 360], ['日数', days + ' 日', 820]].forEach(([k, v, x], i) => { text(g, k, x, 840, 24, 500, '#8a6500'); text(g, v, x, 882, i === 1 ? 26 : 40, 700, '#3a2a00'); });
-  order.forEach((r, i) => { const col = Math.floor(i / 16), row = i % 16, x = 90 + col * 320, y = 940 + row * 22; text(g, `${r.pref}　${r.date}`, x, y, 18, 500, '#3a2a00'); });
+  for (const r of reps) line(g, r.fitted, P, '#ffffff', 1.6);
+  const j = journey();
+  [['合計距離', j.km + ' km', 90], ['期間', `${j.first.date} 〜 ${j.last.date}`, 360], ['日数', j.days + ' 日', 820]].forEach(([k, v, x], i) => { text(g, k, x, 840, 24, 500, '#8a6500'); text(g, v, x, 882, i === 1 ? 26 : 40, 700, '#3a2a00'); });
+  j.order.forEach((r, i) => { const col = Math.floor(i / 16), row = i % 16, x = 90 + col * 320, y = 940 + row * 22; text(g, `${r.pref}　${r.date}`, x, y, 18, 500, '#3a2a00'); });
   return c;
 }
 
@@ -310,7 +441,7 @@ async function saveImage(cv, name) {
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
-function saveCert() { saveImage(certificate(), `ランパズル_走破証明書.png`); }
+function saveCert() { saveImage(certificate(), 'ランパズル_走破証明書.png'); }
 $('cert').addEventListener('click', saveCert);
 
 // ---------- 新しい実績の検出 ----------
@@ -322,7 +453,10 @@ function newlyUnlocked() {
 }
 
 // ---------- 重い計算は別スレッドで ----------
+// 判定は間引いた点で十分（どのみち260点に直して比べる）。保存する線は元の点から作る
+const thin = (pts, max) => { if (pts.length <= max) return pts; const k = pts.length / max, out = []; for (let i = 0; i < max; i++) out.push(pts[Math.floor(i * k)]); out.push(pts[pts.length - 1]); return out; };
 function work(msg, onProgress) {
+  if (msg.cmd === 'rank') msg = { ...msg, points: thin(msg.points, 4000) };
   return new Promise((resolve, reject) => {
     let w;
     try { w = new Worker('worker.js'); } catch (e) { w = null; }
@@ -342,25 +476,29 @@ function work(msg, onProgress) {
   });
 }
 
+async function readTrack(f) {
+  const data = /\.(gpx|tcx)$/i.test(f.name) ? await f.text() : await f.arrayBuffer();
+  return Core.parseFile(f.name, data);
+}
+
 // ---------- 記録の追加 ----------
 let parsed = null, fitRes = null, fitFor = null, fileName = '', job = 0, autoTitle = '', lastRank = null;
-const msg = (t, err) => { $('addMsg').textContent = t; $('addMsg').className = err ? 'err' : ''; };
+const msg = (t, err) => { $('addMsg').textContent = t; $('addMsg').className = 'msg' + (err ? ' err' : ''); };
 const prog = (i, n, label) => { $('progRow').hidden = false; $('prog').style.width = (100 * i / n) + '%'; $('progTxt').textContent = label; };
-function resetAdd() { parsed = fitRes = fitFor = lastRank = null; $('title').value = autoTitle = ''; $('file').value = ''; $('pick').hidden = true; $('progRow').hidden = true; $('prev').textContent = ''; $('save').disabled = true; msg(''); }
+function resetAdd() { parsed = fitRes = fitFor = lastRank = null; $('title').value = autoTitle = ''; $('file').value = ''; $('pick').hidden = true; $('progRow').hidden = true; $('prev').textContent = ''; $('ranks').textContent = ''; $('notime').hidden = true; $('weak').hidden = true; $('save').disabled = true; $('save').textContent = 'ピースをはめる'; msg(''); }
+const panels = ['add', 'draft', 'menu'];
+function openPanel(id) { panels.forEach(p => $(p).hidden = p !== id); $('openMenu').setAttribute('aria-expanded', String(id === 'menu')); if (id) $(id).scrollIntoView({ behavior: 'smooth', block: 'start' }); }
 
-$('openAdd').addEventListener('click', () => { $('add').hidden = false; resetAdd(); $('add').scrollIntoView({ behavior: 'smooth', block: 'start' }); });
-$('cancel').addEventListener('click', () => { job++; $('add').hidden = true; resetAdd(); });
+$('openAdd').addEventListener('click', () => { resetAdd(); openPanel('add'); });
+$('cancel').addEventListener('click', () => { job++; resetAdd(); openPanel(null); });
 
 $('file').addEventListener('change', async () => {
   const f = $('file').files[0]; if (!f) return;
   const my = ++job; fileName = f.name;
   $('pick').hidden = true; $('save').disabled = true; $('prev').textContent = '';
-  try {
-    const data = /\.(gpx|tcx)$/i.test(f.name) ? await f.text() : await f.arrayBuffer();
-    parsed = Core.parseFile(f.name, data);
-  } catch (e) { msg(e.message || 'ファイルを読めませんでした', true); return; }
+  try { parsed = await readTrack(f); } catch (e) { msg(e.message || 'ファイルを読めませんでした', true); return; }
   const t = parsed.moving || parsed.elapsed;
-  msg(`${ymd(parsed.start)}　${(parsed.distance / 1000).toFixed(2)} km　${Core.fmtDur(t)}　を読み込みました。どの県に似ているか調べています…`);
+  msg(`${parsed.hasTime ? ymd(parsed.start) + '　' : ''}${(parsed.distance / 1000).toFixed(2)} km${t ? '　' + Core.fmtDur(t) : ''}　を読み込みました。どの県に似ているか調べています…`);
   let rank;
   try { rank = await work({ cmd: 'rank', points: parsed.points, prefs }, (i, n) => my === job && prog(i, n, `${i} / ${n} 県`)); }
   catch (e) { if (my === job) msg('判定に失敗しました：' + e.message, true); return; }
@@ -368,18 +506,25 @@ $('file').addEventListener('change', async () => {
   lastRank = rank; $('progRow').hidden = true;
   const s = $('pref'); s.textContent = '';
   const g1 = h('optgroup'); g1.label = '似ている順の候補';
-  rank.slice(0, 3).forEach((r, i) => g1.append(h('option', { value: r.id }, `${i + 1}位　${r.name}${byPref.has(r.id) ? '（上書き）' : ''}`)));
+  rank.slice(0, 3).forEach((r, i) => g1.append(h('option', { value: r.id }, `${i + 1}位　${r.name}${byPref.has(r.id) ? '（やり直し）' : ''}`)));
   const g2 = h('optgroup'); g2.label = 'すべての県';
-  prefs.forEach(p => g2.append(h('option', { value: p.id }, p.name + (byPref.has(p.id) ? '（上書き）' : ''))));
+  prefs.forEach(p => g2.append(h('option', { value: p.id }, p.name + (byPref.has(p.id) ? '（やり直し）' : ''))));
   s.append(g1, g2); s.value = String(rank[0].id);
-  msg(`いちばん似ているのは${rank[0].name}でした。ちがう県なら選び直してください。`);
+  $('ranks').textContent = ''; $('ranks').append(...ranksList(rank).children);
+  const weak = rank[0].score > WEAK;
+  $('weak').hidden = !weak;
+  $('weakMsg').textContent = weak ? `どの県にもあまり似ていないようです（いちばん近いのは${rank[0].name}）。それでもはめることはできます。` : '';
+  $('save').textContent = weak ? 'それでもはめる' : 'ピースをはめる';
+  $('notime').hidden = parsed.hasTime;
+  if (!parsed.hasTime) $('runDate').value = ymd(Date.now());
+  msg(weak ? '判定が終わりました。' : `いちばん似ているのは${rank[0].name}でした。ちがう県なら選び直してください。`);
   $('pick').hidden = false;
   doFit();
 });
 $('pref').addEventListener('change', doFit);
 
 async function doFit() {
-  const id = +$('pref').value, pr = prefs.find(p => p.id === id), my = ++job;
+  const id = +$('pref').value, pr = prefOf(id), my = ++job;
   $('save').disabled = true; $('prev').textContent = '';
   if (!$('title').value || $('title').value === autoTitle) $('title').value = autoTitle = pr.name + '一周';
   prog(1, 2, pr.name + 'の形に合わせています…');
@@ -393,61 +538,138 @@ async function doFit() {
 
 $('save').addEventListener('click', async () => {
   if (!parsed || !fitRes || !fitFor) return;
+  let start = parsed.start, date;
+  if (!parsed.hasTime) { const v = $('runDate').value; if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) { msg('走った日を入れてください', true); return; } date = v; start = null; }
+  else date = ymd(parsed.start);
   const t = parsed.moving || parsed.elapsed, tr = fitRes.track;
   const xs = tr.map(p => p[0]), ys = tr.map(p => p[1]), lat = ys.reduce((a, b) => a + b, 0) / ys.length;
   const rec = {
-    id: 'r' + Date.now().toString(36), pref_id: fitFor.id, pref: fitFor.name, date: ymd(parsed.start), start: new Date(parsed.start).toISOString(),
+    id: 'r' + Date.now().toString(36), pref_id: fitFor.id, pref: fitFor.name, date, start: start ? new Date(start).toISOString() : null, has_time: parsed.hasTime,
     title: ($('title').value || fitFor.name + '一周').slice(0, 40), source: parsed.source, file: fileName,
     distance_km: +(parsed.distance / 1000).toFixed(2),
     moving: parsed.moving ? Core.fmtDur(parsed.moving) : '', elapsed: parsed.elapsed ? Core.fmtDur(parsed.elapsed) : '',
-    pace: Core.fmtPace(t, parsed.distance), avg_hr: parsed.avgHr || null,
+    pace: parsed.hasTime ? Core.fmtPace(t, parsed.distance) : '', avg_hr: parsed.avgHr || null,
     fit: { scale: +fitRes.scale.toFixed(1), rotation_deg: +fitRes.rotation_deg.toFixed(1), error_km: +fitRes.error_km.toFixed(1) },
     score: +fitRes.score.toFixed(4),
+    rank: lastRank ? lastRank.slice(0, 3).map(x => ({ id: x.id, name: x.name, score: +x.score.toFixed(4) })) : [],
     rank_top: lastRank ? lastRank[0].id : null, rank_ratio: lastRank && lastRank[1] ? +(lastRank[1].score / lastRank[0].score).toFixed(2) : null,
-    closed_m: Math.round(hav(parsed.points[0], parsed.points[parsed.points.length - 1])),
+    real_pref: realPref(parsed.points[0]),
     extent_km: +Math.max((Math.max(...xs) - Math.min(...xs)) * 111.32 * Math.cos(lat * Math.PI / 180), (Math.max(...ys) - Math.min(...ys)) * 110.574).toFixed(2),
     fitted: fitRes.fitted, track: tr, added: new Date().toISOString(),
   };
-  runs = runs.filter(r => r.pref_id !== rec.pref_id).concat(rec);
-  const ok = saveRuns(); index(); refresh();
-  $('add').hidden = true; resetAdd(); select(rec.pref_id);
-  if (!ok) alert('この端末に保存できませんでした（プライベートブラウズなど）。バックアップを書き出しておいてください。');
+  data.runs.push(rec); data.rep[rec.pref_id] = rec.id; data.sinceBackup = (data.sinceBackup || 0) + 1;
+  const ok = save(); index(); refresh();
+  resetAdd(); openPanel(null); select(rec.pref_id);
+  if (!ok) await dialog('保存', '保存できませんでした', 'この端末のブラウザに保存できませんでした（プライベートブラウズなど）。バックアップを書き出しておいてください。');
   await celebrate(newlyUnlocked(), 'run', rec);
 });
 
+// ---------- メニュー ----------
+$('openMenu').addEventListener('click', () => openPanel($('menu').hidden ? 'menu' : null));
+$('mBackup').addEventListener('click', () => { openPanel(null); $('backup').scrollIntoView({ behavior: 'smooth' }); });
+$('mProgress').addEventListener('click', () => saveImage(progressImage(), `ランパズル_途中経過_${ymd(Date.now())}.png`));
+$('mInstall').addEventListener('click', () => { openPanel(null); showInstall(true); $('install').scrollIntoView({ behavior: 'smooth' }); });
+$('mDraft').addEventListener('click', () => { resetDraft(); openPanel('draft'); });
+$('dClose').addEventListener('click', () => { djob++; openPanel(null); });
+
+// 下書きチェック（保存しない）
+let dParsed = null, djob = 0;
+function resetDraft() { dParsed = null; $('dFile').value = ''; $('dMsg').textContent = ''; $('dProgRow').hidden = true; $('dRanks').hidden = true; $('dPickRow').hidden = true; $('dPrev').textContent = ''; }
+$('dFile').addEventListener('change', async () => {
+  const f = $('dFile').files[0]; if (!f) return;
+  const my = ++djob; $('dPrev').textContent = ''; $('dRanks').hidden = true; $('dPickRow').hidden = true;
+  try { dParsed = await readTrack(f); } catch (e) { $('dMsg').textContent = e.message || 'ファイルを読めませんでした'; return; }
+  $('dMsg').textContent = `${(dParsed.distance / 1000).toFixed(2)} km のコースを読み込みました。調べています…`;
+  let rank;
+  try { rank = await work({ cmd: 'rank', points: dParsed.points, prefs }, (i, n) => { if (my === djob) { $('dProgRow').hidden = false; $('dProg').style.width = (100 * i / n) + '%'; $('dProgTxt').textContent = `${i} / ${n} 県`; } }); }
+  catch (e) { $('dMsg').textContent = '判定に失敗しました'; return; }
+  if (my !== djob) return;
+  $('dProgRow').hidden = true;
+  const top = rank[0], ratio = rank[1] ? rank[1].score / top.score : 0;
+  $('dMsg').textContent = top.score > WEAK
+    ? `どの県にもあまり似ていないようです。いちばん近いのは${top.name}です。`
+    : `${top.name}に見えます。2位の${rank[1].name}とは${ratio.toFixed(1)}倍の差をつけています。`;
+  const ol = $('dRanks'); ol.textContent = ''; ol.append(...ranksList(rank).children); ol.hidden = false;
+  const s = $('dPref'); s.textContent = ''; prefs.forEach(p => s.append(h('option', { value: p.id }, p.name))); s.value = String(top.id);
+  $('dPickRow').hidden = false;
+  draftFit(top.id);
+});
+$('dPref').addEventListener('change', () => draftFit(+$('dPref').value));
+async function draftFit(id) {
+  const pr = prefOf(id), my = ++djob; $('dPrev').textContent = '';
+  $('dProgRow').hidden = false; $('dProg').style.width = '50%'; $('dProgTxt').textContent = pr.name + 'の形に合わせています…';
+  let f; try { f = await work({ cmd: 'fit', points: dParsed.points, pref: pr }); } catch (e) { return; }
+  if (my !== djob) return;
+  $('dProgRow').hidden = true;
+  $('dPrev').append(fig(miniSvg(pr.polys.flat(), f.fitted, 10, 0), `${pr.name}に重ねた形（ずれ ${(f.score * 100).toFixed(1)}%。小さいほど似ている）`), fig(miniSvg([], f.track, 14, 1), 'コース'));
+}
+
 // ---------- バックアップ ----------
-$('exp').addEventListener('click', () => {
-  const blob = new Blob([JSON.stringify({ app: 'prefpuzzle', version: 1, exported: new Date().toISOString(), runs })], { type: 'application/json' });
+function exportBackup() {
+  const blob = new Blob([JSON.stringify({ app: 'prefpuzzle', version: DATA_VERSION, exported: new Date().toISOString(), runs: runs(), rep: data.rep })], { type: 'application/json' });
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
   a.download = `ランパズル_バックアップ_${ymd(Date.now())}.json`; document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-  $('bkMsg').textContent = `${runs.length}件の記録を書き出しました。`;
-});
+  data.lastBackup = Date.now(); data.sinceBackup = 0; save();
+  $('bkMsg').textContent = `${runs().length}件の記録を書き出しました。`;
+}
+$('exp').addEventListener('click', exportBackup);
 $('imp').addEventListener('change', async () => {
   const f = $('imp').files[0]; if (!f) return;
   try {
-    const j = JSON.parse(await f.text()); const list = Array.isArray(j) ? j : j.runs;
-    if (!Array.isArray(list)) throw new Error();
-    const ok = list.filter(r => r && r.pref_id && Array.isArray(r.fitted) && Array.isArray(r.track));
-    const m = new Map(runs.map(r => [r.pref_id, r])); ok.forEach(r => m.set(r.pref_id, r));
-    runs = [...m.values()]; saveRuns(); index(); refresh();
-    $('bkMsg').textContent = `${ok.length}件の記録を戻しました。`;
+    const inc = migrate(JSON.parse(await f.text()));
+    const m = new Map(runs().map(r => [r.id, r])); inc.runs.forEach(r => m.set(r.id, r));   // 同じ記録は上書き、新しい記録は足す
+    data.runs = [...m.values()]; data.rep = { ...data.rep, ...inc.rep };
+    data.lastBackup = Date.now(); data.sinceBackup = 0;
+    save(); index(); refresh();
+    $('bkMsg').textContent = `${inc.runs.length}件の記録を読み込みました。`;
+    const last = sorted(runs())[0]; if (last) select(last.pref_id);
     await celebrate(newlyUnlocked(), 'import');
   } catch (e) { $('bkMsg').textContent = 'このファイルはバックアップとして読めませんでした。'; }
   $('imp').value = '';
 });
 
+// ---------- ホーム画面に追加する案内 ----------
+// ホーム画面から開いているときは出さない。閉じたらこのブラウザでは14日間出さない
+let deferredPrompt = null;
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); deferredPrompt = e; if (data) showInstall(); });
+function showInstall(force) {
+  const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+  const b = $('instBody'); b.textContent = '';
+  if (standalone) {
+    if (!force) { $('install').hidden = true; return; }
+    b.append(h('b', {}, 'いまはホーム画面のアプリとして開いています'), h('p', {}, 'このまま使えば大丈夫です。記録はこのアプリの中に保存されます。'));
+    $('install').hidden = false; return;
+  }
+  if (!force) { try { const t = +localStorage.getItem(INST); if (t && Date.now() - t < 14 * 86400000) return; } catch (e) {} }
+  const ua = navigator.userAgent;
+  const ios = /iPhone|iPad|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const inApp = /Line\/|Instagram|FBAN|FBAV|Twitter|MicroMessenger/i.test(ua);
+  const android = /Android/.test(ua);
+  b.append(h('b', {}, 'ホーム画面に追加すると、アプリとして使えます'));
+  if (inApp) b.append(h('p', {}, 'いまはLINEなどのアプリの中で開いています。ここからはホーム画面に追加できないので、右上か右下のメニューから「ブラウザで開く」を選んで、Safari（AndroidはChrome）で開き直してください。'));
+  else if (ios) { const ol = h('ol'); ['画面下（iPadは右上）の共有ボタン（四角から上向きの矢印）を押す', 'メニューを下にスクロールして「ホーム画面に追加」を押す', '右上の「追加」を押す'].forEach(t => ol.append(h('li', {}, t))); b.append(ol); }
+  else if (deferredPrompt) { const go = h('button', { type: 'button', className: 'go' }, 'ホーム画面に追加する'); go.addEventListener('click', async () => { deferredPrompt.prompt(); try { await deferredPrompt.userChoice; } catch (e) {} deferredPrompt = null; $('install').hidden = true; }); b.append(go); }
+  else if (android) b.append(h('p', {}, 'Chromeの右上の「︙」メニューから「ホーム画面に追加」（または「アプリをインストール」）を選んでください。'));
+  else b.append(h('p', {}, 'スマホで使うのがおすすめです。このページをスマホで開いて、ブラウザのメニューから「ホーム画面に追加」を選んでください。'));
+  b.append(h('p', { className: 'warn' }, runs().length
+    ? 'ブラウザで記録した分は、ホーム画面のアプリには引き継がれません。下の「バックアップを書き出す」で保存してから、アプリ側の「バックアップから戻す」で読み込んでください。'
+    : 'ホーム画面から開くと、記録が消えにくくなります。記録はブラウザとホーム画面のアプリで別々に保存されるので、使うのはどちらか一方にしてください。'));
+  $('install').hidden = false;
+}
+$('instClose').addEventListener('click', () => { $('install').hidden = true; try { localStorage.setItem(INST, String(Date.now())); } catch (e) {} });
+
 // ---------- 起動 ----------
 (async () => {
-  try {
-    prefs = await fetch('prefs.json').then(r => { if (!r.ok) throw 0; return r.json(); });
-    runs = loadStored() || [];
-  } catch (e) { $('status').textContent = '地図データを読み込めませんでした。'; return; }
-  index();
-  if (!loadSeen()) saveSeen(new Set(unlocked.keys()));   // 初回は今ある実績を「見た」ことにする
+  try { prefs = await fetch('prefs.json').then(r => { if (!r.ok) throw 0; return r.json(); }); }
+  catch (e) { $('status').textContent = '地図データを読み込めませんでした。'; return; }
+  data = load(); index(); save();
+  const first = !loadSeen();
+  if (first) saveSeen(new Set(unlocked.keys()));   // 初めて開いたときは、今ある実績を「見た」ことにする
   refresh(); $('status').textContent = '';
-  const last = [...runs].sort((a, b) => Ach.startOf(b) - Ach.startOf(a))[0];
-  if (last) select(last.pref_id);
+  const last = sorted(reps)[0]; if (last) select(last.pref_id);
+  showInstall();
+  if (!first) { const fresh = newlyUnlocked(); if (fresh.length) await celebrate(fresh, 'update'); }
 })();
 
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});

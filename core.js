@@ -141,7 +141,8 @@
     const distance = s && s.distance ? s.distance : dist;
     const avgHr = s && s.avgHr ? s.avgHr : (hrs.length ? Math.round(hrs.reduce((a, b) => a + b, 0) / hrs.length) : null);
     const start = (s && s.start) || t0;
-    return { source, start, distance, moving, elapsed, avgHr, points: pts.map(p => [p[0], p[1]]) };
+    const hasTime = !!start && !isNaN(start);
+    return { source, start: hasTime ? start : null, hasTime, distance, moving, elapsed: hasTime ? elapsed : null, avgHr, points: pts.map(p => [p[0], p[1]]) };
   }
 
   // ---------------- 幾何の道具 ----------------
