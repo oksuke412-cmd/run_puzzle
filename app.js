@@ -1,0 +1,454 @@
+// app.js — 画面、保存、実績と演出
+{
+const NS = 'http://www.w3.org/2000/svg';
+const KEY = 'prefpuzzle.runs.v1', SEEN = 'prefpuzzle.seen.v1';
+const $ = id => document.getElementById(id);
+const REG = Ach.REG;
+const FONT = '"Zen Kaku Gothic New","Hiragino Sans","Yu Gothic",sans-serif';
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const merc = lat => Math.log(Math.tan(Math.PI / 4 + lat * Math.PI / 360)) * 180 / Math.PI;
+const MP = ([lon, lat]) => [(lon - 128.4) * 10, -(merc(lat) - merc(45.8)) * 10];   // 日本地図の座標
+const el = (tag, attrs = {}, txt) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (txt != null) e.textContent = txt; return e; };
+const h = (tag, attrs = {}, txt) => { const e = document.createElement(tag); for (const k in attrs) e[k] = attrs[k]; if (txt != null) e.textContent = txt; return e; };
+const pathD = (rings, P) => rings.map(r => 'M' + r.map(p => P(p).map(v => v.toFixed(2)).join(',')).join('L') + 'Z').join('');
+const lineD = (pts, P) => 'M' + pts.map(p => P(p).map(v => v.toFixed(2)).join(',')).join('L');
+const ymd = ms => { const d = new Date(ms); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+const wait = ms => new Promise(r => setTimeout(r, ms));
+const hav = (a, b) => Math.hypot((a[0] - b[0]) * 111320 * Math.cos((a[1] + b[1]) * Math.PI / 360), (a[1] - b[1]) * 110574);
+
+let prefs = [], runs = [], byPref = new Map(), sel = null, unlocked = new Map();
+
+// ---------- 保存 ----------
+function saveRuns() { try { localStorage.setItem(KEY, JSON.stringify(runs)); return true; } catch (e) { return false; } }
+function loadStored() { try { const s = localStorage.getItem(KEY); return s ? JSON.parse(s) : null; } catch (e) { return null; } }
+function loadSeen() { try { const s = localStorage.getItem(SEEN); return s ? new Set(JSON.parse(s)) : null; } catch (e) { return null; } }
+function saveSeen(set) { try { localStorage.setItem(SEEN, JSON.stringify([...set])); } catch (e) {} }
+function index() { byPref = new Map(); for (const r of runs) byPref.set(r.pref_id, r); unlocked = Ach.evaluate(runs, prefs); }
+
+// ---------- 地図 ----------
+function drawMap() {
+  const svg = $('map'); svg.textContent = '';
+  const [w] = MP([146.2, 0]); const [, hh] = MP([0, 30.6]);
+  svg.setAttribute('viewBox', `0 0 ${w.toFixed(1)} ${hh.toFixed(1)}`);
+  const a = MP([129.2, 43.2]), b = MP([135.2, 38.7]);
+  svg.append(el('rect', { class: 'box', x: a[0], y: a[1], width: b[0] - a[0], height: b[1] - a[1], rx: 4 }));
+  svg.append(el('text', { class: 'lbl', x: a[0] + 2, y: a[1] + 5 }, '沖縄県'));
+  const goldReg = new Set(); REG.forEach((rg, i) => { if (unlocked.has('reg' + i)) rg[1].forEach(id => goldReg.add(id)); });
+  const lastOne = byPref.size === 46 ? prefs.find(p => !byPref.has(p.id)) : null;
+  for (const pr of prefs) {
+    const r = byPref.get(pr.id), g = el('g');
+    const cls = 'p' + (r ? ' d' : '') + (pr.id === sel ? ' sel' : '') + (goldReg.has(pr.id) ? ' rg' : '') + (lastOne && lastOne.id === pr.id ? ' last' : '');
+    const p = el('path', { class: cls, id: 'p-' + pr.id, d: pr.polys.map(pl => pathD(pl, MP)).join(''), tabindex: 0, role: 'button', 'aria-label': pr.name + (r ? '（完走）' : '') });
+    p.dataset.id = pr.id;
+    p.append(el('title', {}, pr.name + (r ? '　' + r.date + '　' + r.distance_km + ' km' : '')));
+    g.append(p);
+    if (r) g.append(el('path', { class: 't', id: 't-' + pr.id, d: lineD(r.fitted, MP) }));
+    svg.append(g);
+  }
+}
+$('map').addEventListener('click', e => { if (pressed) { pressed = false; return; } const t = e.target.closest('.p'); if (t) select(+t.dataset.id); });
+$('map').addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.classList.contains('p')) { e.preventDefault(); select(+e.target.dataset.id); } });
+
+// 長押しで線画モード（隠し機能）
+let pressT = null, pressed = false;
+$('map').addEventListener('pointerdown', () => { clearTimeout(pressT); pressT = setTimeout(() => { pressed = true; const on = $('map').classList.toggle('line'); toast(on ? '線画モード' : '線画モードを終了'); }, 650); });
+for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) $('map').addEventListener(ev, () => clearTimeout(pressT));
+$('map').addEventListener('contextmenu', e => e.preventDefault());
+
+function toast(t) { const x = $('toast'); x.textContent = t; x.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => x.hidden = true, 1800); }
+
+function miniSvg(rings, line, pad, bar) {
+  const all = rings.flat().concat(line || []);
+  const lat0 = all.reduce((s, p) => s + p[1], 0) / all.length, k = Math.cos(lat0 * Math.PI / 180);
+  const xs = all.map(p => p[0] * k), ys = all.map(p => p[1]);
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+  const S = 300 / Math.max(x1 - x0, y1 - y0), W = (x1 - x0) * S + pad * 2, H = (y1 - y0) * S + pad * 2;
+  const P = ([lon, lat]) => [(lon * k - x0) * S + pad, (y1 - lat) * S + pad];
+  const svg = el('svg', { viewBox: `0 0 ${W.toFixed(1)} ${H.toFixed(1)}` });
+  if (rings.length) svg.append(el('path', { d: pathD(rings, P), fill: 'var(--piece)', stroke: 'var(--edge)', 'stroke-width': 1 }));
+  if (line) svg.append(el('path', { d: lineD(line, P), fill: 'none', stroke: 'var(--done)', 'stroke-width': 2.2, 'stroke-linejoin': 'round' }));
+  if (bar) { const px = bar / 111.32 * S, yb = H - 10; svg.append(el('path', { d: `M${pad} ${yb}h${px.toFixed(1)}`, stroke: 'var(--ink)', 'stroke-width': 2 })); svg.append(el('text', { x: pad, y: yb - 5, 'font-size': 12, fill: 'var(--ink)' }, bar + ' km')); }
+  return svg;
+}
+const fig = (svg, cap) => { const f = h('figure'); f.append(svg, h('figcaption', {}, cap)); return f; };
+
+function select(id) {
+  sel = id;
+  document.querySelectorAll('#map .p').forEach(p => p.classList.toggle('sel', +p.dataset.id === id));
+  const pr = prefs.find(p => p.id === id), r = byPref.get(id), d = $('detail'); d.textContent = '';
+  d.append(h('h2', {}, pr.name));
+  if (!r) { d.append(h('p', { className: 'sub' }, 'まだのピースです。「＋ 記録を追加」から埋められます。')); return; }
+  d.append(h('p', { className: 'sub' }, `${r.date}　${r.title}`));
+  const m = h('div', { className: 'minis' });
+  m.append(fig(miniSvg(pr.polys.flat(), r.fitted, 10, 0), '県の形にはめた軌跡'), fig(miniSvg([], r.track, 14, 1), '実際に走った道'));
+  d.append(m);
+  const dl = h('dl', { className: 'stats' });
+  for (const [k, v] of stats(r)) { const w = h('div'); w.append(h('dt', {}, k), h('dd', {}, v)); dl.append(w); }
+  d.append(dl);
+  d.append(h('p', { className: 'fitnote' }, `実際の約${Math.round(r.fit.scale)}倍に拡大し、${Math.abs(r.fit.rotation_deg).toFixed(1)}°${r.fit.rotation_deg >= 0 ? '左' : '右'}に回して重ねています。海岸線とのずれは平均${(+r.fit.error_km).toFixed(1)} km。`));
+  const row = h('div', { className: 'row' });
+  const img = h('button', { type: 'button', id: 'cardImg' }, '記念画像を保存');
+  img.addEventListener('click', () => saveImage(pieceCard(r, pr), `ランパズル_${pr.name}_${r.date}.png`));
+  const del = h('button', { type: 'button', className: 'sub', id: 'del' }, 'この記録を消す');
+  del.addEventListener('click', () => {
+    if (!confirm(`${pr.name}の記録（${r.date}）を消します。元に戻せません。`)) return;
+    runs = runs.filter(x => x.id !== r.id); saveRuns(); index(); refresh(); select(id);
+  });
+  row.append(img, del); d.append(row);
+  if (innerWidth < 860) d.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+const stats = r => [['距離', r.distance_km + ' km'], [r.moving ? 'タイム' : '経過時間', r.moving || r.elapsed || '–'], ['平均ペース', r.pace ? r.pace + ' /km' : '–'], ['平均心拍', r.avg_hr ? r.avg_hr + ' bpm' : '–']];
+
+function drawChips() {
+  const root = $('regions'); root.textContent = '';
+  REG.forEach(([name, ids], i) => {
+    const s = h('div', { className: 'reg' + (unlocked.has('reg' + i) ? ' gold' : '') }); s.append(h('h3', {}, name));
+    const c = h('div', { className: 'chips' });
+    for (const id of ids) {
+      const pr = prefs.find(p => p.id === id), b = h('button', { type: 'button', id: 'chip-' + id, className: byPref.has(id) ? 'd' : '' }, pr.name);
+      b.addEventListener('click', () => { select(id); $('map').scrollIntoView({ behavior: 'smooth', block: 'start' }); });
+      c.append(b);
+    }
+    s.append(c); root.append(s);
+  });
+}
+
+function drawAch() {
+  const n = unlocked.size, N = Ach.DEFS.length;
+  $('achTitle').textContent = `実績　${n} / ${N}`;
+  const sec = Ach.DEFS.filter(d => d.cat === 'secret'), secOn = sec.filter(d => unlocked.has(d.id)).length;
+  $('achLead').textContent = `隠し実績は ${secOn} / ${sec.length}。条件は達成するまでひみつです。`;
+  const root = $('achList'); root.textContent = '';
+  for (const [cat, title] of [['goal', '目標'], ['secret', '隠し実績'], ['dist', '描いた距離']]) {
+    root.append(h('h3', {}, title));
+    const g = h('div', { className: 'cards' });
+    for (const d of Ach.DEFS.filter(x => x.cat === cat)) {
+      const on = unlocked.has(d.id), hide = !on && cat === 'secret';
+      const c = h('div', { className: 'card' + (on ? ' on' : '') + (hide ? ' q' : '') });
+      c.append(h('b', {}, hide ? '？？？' : d.name), h('span', {}, hide ? '条件はひみつ' : d.hint), ...(on ? [h('span', {}, unlocked.get(d.id) + ' 達成')] : []));
+      g.append(c);
+    }
+    root.append(g);
+  }
+  $('certRow').hidden = !unlocked.has('n47');
+}
+
+function drawHall() {
+  const root = $('hallList'); root.textContent = '';
+  for (const [k, r, f] of Ach.hall(runs)) {
+    const li = h('li'); li.append(h('span', {}, k));
+    if (r) { li.append(h('b', {}, f(r)), h('i', {}, `${r.pref}　${r.date}`)); } else li.append(h('b', {}, '–'));
+    root.append(li);
+  }
+}
+
+function refresh() {
+  document.body.classList.toggle('gold', unlocked.has('n47'));
+  $('nDone').firstChild.textContent = byPref.size;
+  $('nKm').firstChild.textContent = runs.reduce((s, r) => s + (+r.distance_km || 0), 0).toFixed(1);
+  $('replay').disabled = byPref.size < 10; $('replayNote').hidden = byPref.size >= 10;
+  drawMap(); drawChips(); drawAch(); drawHall();
+}
+
+// ---------- 演出 ----------
+let fxRun = 0;
+async function sakura(count, seconds) {             // 桜吹雪
+  if (calm || !count) return;
+  const cv = $('fx'), my = ++fxRun; cv.hidden = false;
+  const dpr = Math.min(devicePixelRatio || 1, 2), W = innerWidth, H = innerHeight;
+  cv.width = W * dpr; cv.height = H * dpr; const g = cv.getContext('2d'); g.scale(dpr, dpr);
+  const cols = document.body.classList.contains('gold') ? ['#ffd76a', '#ffe9a8', '#f5b800', '#ffffff'] : ['#ffc0cb', '#ffd6de', '#ff9fb3', '#ffffff'];
+  const ps = Array.from({ length: count }, () => ({ x: Math.random() * W, y: -20 - Math.random() * H * 0.6, s: 6 + Math.random() * 8, vy: 1.2 + Math.random() * 2.2, vx: -0.8 + Math.random() * 1.6, a: Math.random() * 6, va: -0.08 + Math.random() * 0.16, w: Math.random() * 6, c: cols[Math.floor(Math.random() * cols.length)] }));
+  const t0 = performance.now();
+  await new Promise(done => {
+    const step = now => {
+      if (my !== fxRun) return done();
+      const t = (now - t0) / 1000; g.clearRect(0, 0, W, H);
+      for (const p of ps) {
+        p.y += p.vy; p.x += p.vx + Math.sin(t * 2 + p.w) * 0.6; p.a += p.va;
+        if (t < seconds && p.y > H + 20) { p.y = -20; p.x = Math.random() * W; }
+        g.save(); g.translate(p.x, p.y); g.rotate(p.a); g.fillStyle = p.c; g.globalAlpha = 0.9;
+        g.beginPath(); g.ellipse(0, 0, p.s, p.s * 0.55, 0, 0, Math.PI * 2); g.fill(); g.restore();
+      }
+      if (t < seconds + 4 && ps.some(p => p.y < H + 20)) requestAnimationFrame(step); else done();
+    };
+    requestAnimationFrame(step);
+  });
+  if (my === fxRun) { g.clearRect(0, 0, W, H); cv.hidden = true; }
+}
+
+const KIND = { goal: '目標達成', secret: '隠し実績を解除', dist: '描いた距離' };
+function dialog(kind, name, msg, list, extraBtns) {
+  return new Promise(res => {
+    $('celKind').textContent = kind; $('celName').textContent = name; $('celMsg').textContent = msg;
+    const ul = $('celList'); ul.textContent = ''; ul.hidden = !list || !list.length;
+    (list || []).forEach(t => ul.append(h('li', {}, t)));
+    const btns = $('celBtns'); btns.textContent = '';
+    for (const [label, fn, sub] of (extraBtns || [])) { const b = h('button', { type: 'button', className: sub ? 'sub' : '' }, label); b.addEventListener('click', fn); btns.append(b); }
+    const ok = h('button', { type: 'button', id: 'celOk' }, '閉じる'); btns.append(ok);
+    $('cel').hidden = false; ok.focus();
+    ok.addEventListener('click', () => { $('cel').hidden = true; res(); }, { once: true });
+  });
+}
+
+async function celebrate(ids, mode, rec) {
+  const defs = ids.map(id => Ach.DEFS.find(d => d.id === id)).filter(Boolean).sort((a, b) => a.tier - b.tier);
+  if (!defs.length) return;
+  if (mode === 'import') {
+    sakura(60, 2);
+    await dialog('実績', `${defs.length}個の実績を取得`, 'バックアップから戻した記録で、次の実績を達成しています。', defs.map(d => d.name));
+    return;
+  }
+  const finale = defs.find(d => d.id === 'n47');
+  for (const d of defs.filter(x => x.id !== 'n47')) {
+    sakura([0, 0, 50, 110, 180][d.tier] || 0, d.tier * 1.2);
+    await dialog(KIND[d.cat], d.name, d.msg);
+  }
+  if (finale) await grandFinale(rec);
+}
+
+// 走った日付の順に軌跡を描き直す（ふりかえり再生・フィナーレ共通）
+let skipping = false;
+async function replay(perPiece) {
+  const svg = $('map'), order = [...runs].sort((a, b) => Ach.startOf(a) - Ach.startOf(b));
+  skipping = false; $('skip').hidden = false;
+  svg.scrollIntoView({ behavior: calm ? 'auto' : 'smooth', block: 'start' });
+  await wait(400);
+  svg.classList.add('replaying');
+  const pieces = order.map(r => [$('p-' + r.pref_id), $('t-' + r.pref_id)]);
+  pieces.forEach(([p]) => p && p.classList.remove('d'));
+  for (const [p, t] of pieces) {
+    if (!p || !t) continue;
+    p.classList.add('d');
+    if (!skipping && !calm) {
+      const L = t.getTotalLength();
+      t.style.strokeDasharray = L; t.style.strokeDashoffset = L; t.classList.add('on');
+      t.getBoundingClientRect();
+      t.style.transition = `stroke-dashoffset ${perPiece * 0.9}ms linear`; t.style.strokeDashoffset = 0;
+      await wait(perPiece);
+    } else t.classList.add('on');
+  }
+  pieces.forEach(([, t]) => { if (t) { t.style.cssText = ''; t.classList.remove('on'); } });
+  svg.classList.remove('replaying'); $('skip').hidden = true;
+}
+$('skip').addEventListener('click', () => { skipping = true; });
+$('replay').addEventListener('click', async () => { $('replay').disabled = true; await replay(Math.max(120, Math.min(600, 12000 / runs.length))); $('replay').disabled = byPref.size < 10; });
+
+async function grandFinale(rec) {
+  document.body.classList.remove('gold');
+  await replay(260);
+  document.body.classList.add('gold');
+  const order = [...runs].sort((a, b) => Ach.startOf(a) - Ach.startOf(b));
+  const first = order[0], last = order[order.length - 1], piece = rec || last;
+  const days = Math.round((Ach.startOf(last) - Ach.startOf(first)) / 86400000) + 1;
+  const km = runs.reduce((s, r) => s + (+r.distance_km || 0), 0).toFixed(1);
+  sakura(260, 9);
+  await dialog('グランドフィナーレ', '全47都道府県 走破', `最後のピースは${piece.pref}。最初の${first.pref}（${first.date}）から${days}日、合計${km} kmで日本地図が完成しました。`, null, [['走破証明書を保存', () => saveCert(), true]]);
+}
+
+// ---------- 画像 ----------
+const C = { bg: '#cfe7ee', ink: '#0a2730', soft: '#4d6b74', piece: '#ffffff', edge: '#8fb2bb', done: '#ff5a36', gold: '#e8a800' };
+function fitInto(points, x, y, w, hgt, keepLat) {      // 経緯度 → 枠内の座標
+  const lat0 = keepLat || points.reduce((s, p) => s + p[1], 0) / points.length, k = Math.cos(lat0 * Math.PI / 180);
+  const xs = points.map(p => p[0] * k), ys = points.map(p => p[1]);
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+  const S = Math.min(w / (x1 - x0), hgt / (y1 - y0)), ox = x + (w - (x1 - x0) * S) / 2, oy = y + (hgt - (y1 - y0) * S) / 2;
+  return { S, P: ([lon, lat]) => [ox + (lon * k - x0) * S, oy + (y1 - lat) * S] };
+}
+function poly(g, rings, P, fill, stroke, lw) { g.beginPath(); for (const r of rings) r.forEach((p, i) => { const [a, b] = P(p); i ? g.lineTo(a, b) : g.moveTo(a, b); }); g.closePath(); if (fill) { g.fillStyle = fill; g.fill('evenodd'); } if (stroke) { g.strokeStyle = stroke; g.lineWidth = lw; g.stroke(); } }
+function line(g, pts, P, color, lw) { g.beginPath(); pts.forEach((p, i) => { const [a, b] = P(p); i ? g.lineTo(a, b) : g.moveTo(a, b); }); g.strokeStyle = color; g.lineWidth = lw; g.lineJoin = 'round'; g.lineCap = 'round'; g.stroke(); }
+function canvas(w, hgt) { const c = document.createElement('canvas'); c.width = w; c.height = hgt; return [c, c.getContext('2d')]; }
+function text(g, t, x, y, size, weight, color, align) { g.font = `${weight} ${size}px ${FONT}`; g.fillStyle = color; g.textAlign = align || 'left'; g.fillText(t, x, y); }
+
+function pieceCard(r, pr) {
+  const [c, g] = canvas(1080, 1350), acc = document.body.classList.contains('gold') ? C.gold : C.done;
+  g.fillStyle = C.bg; g.fillRect(0, 0, 1080, 1350);
+  text(g, pr.name, 72, 150, 104, 900, C.ink);
+  text(g, `${r.date}　${r.title}`, 76, 215, 34, 500, C.soft);
+  g.fillStyle = '#ffffff'; g.beginPath(); if (g.roundRect) g.roundRect(60, 260, 960, 640, 28); else g.rect(60, 260, 960, 640); g.fill();
+  const rings = pr.polys.flat();
+  const A = fitInto(rings.flat().concat(r.fitted), 90, 290, 450, 560);
+  poly(g, rings, A.P, '#eef6f8', C.edge, 2); line(g, r.fitted, A.P, acc, 5);
+  const B = fitInto(r.track, 580, 290, 410, 520);
+  line(g, r.track, B.P, acc, 5);
+  const px = B.S / 111.32;
+  g.fillStyle = C.ink; g.fillRect(600, 850, px, 5); text(g, '1 km', 600, 838, 24, 700, C.ink);
+  text(g, '県の形にはめた軌跡', 90, 885, 24, 500, C.soft); text(g, '実際に走った道', 1000, 885, 24, 500, C.soft, 'right');
+  stats(r).forEach(([k, v], i) => { const x = 72 + (i % 2) * 480, y = 990 + Math.floor(i / 2) * 140; text(g, k, x, y, 28, 500, C.soft); text(g, v, x, y + 62, 56, 700, C.ink); });
+  text(g, `都道府県ランパズル　${byPref.size} / 47`, 1008, 1300, 28, 700, acc, 'right');
+  return c;
+}
+
+function certificate() {
+  const [c, g] = canvas(1080, 1350);
+  const grd = g.createLinearGradient(0, 0, 1080, 1350); grd.addColorStop(0, '#fff6d6'); grd.addColorStop(1, '#ffe08a');
+  g.fillStyle = grd; g.fillRect(0, 0, 1080, 1350);
+  g.strokeStyle = '#c48a00'; g.lineWidth = 6; g.strokeRect(30, 30, 1020, 1290);
+  text(g, '全47都道府県 走破', 540, 140, 84, 900, '#3a2a00', 'center');
+  text(g, '都道府県ランパズル 走破証明書', 540, 196, 30, 700, '#8a6500', 'center');
+  // 地図
+  const all = prefs.flatMap(p => p.polys.flat()).flat().map(([lo, la]) => MP([lo, la]));
+  const x0 = Math.min(...all.map(p => p[0])), x1 = Math.max(...all.map(p => p[0])), y0 = Math.min(...all.map(p => p[1])), y1 = Math.max(...all.map(p => p[1]));
+  const S = Math.min(980 / (x1 - x0), 560 / (y1 - y0)), ox = 50 + (980 - (x1 - x0) * S) / 2, oy = 230 + (560 - (y1 - y0) * S) / 2;
+  const P = q => { const [a, b] = MP(q); return [ox + (a - x0) * S, oy + (b - y0) * S]; };
+  for (const p of prefs) poly(g, p.polys.flat(), P, C.gold, '#a87800', 1.2);
+  for (const r of runs) line(g, r.fitted, P, '#ffffff', 1.6);
+  const order = [...runs].sort((a, b) => Ach.startOf(a) - Ach.startOf(b));
+  const first = order[0], last = order[order.length - 1];
+  const days = Math.round((Ach.startOf(last) - Ach.startOf(first)) / 86400000) + 1;
+  const km = runs.reduce((s, r) => s + (+r.distance_km || 0), 0).toFixed(1);
+  [['合計距離', km + ' km', 90], ['期間', `${first.date} 〜 ${last.date}`, 360], ['日数', days + ' 日', 820]].forEach(([k, v, x], i) => { text(g, k, x, 840, 24, 500, '#8a6500'); text(g, v, x, 882, i === 1 ? 26 : 40, 700, '#3a2a00'); });
+  order.forEach((r, i) => { const col = Math.floor(i / 16), row = i % 16, x = 90 + col * 320, y = 940 + row * 22; text(g, `${r.pref}　${r.date}`, x, y, 18, 500, '#3a2a00'); });
+  return c;
+}
+
+async function saveImage(cv, name) {
+  try { await document.fonts.ready; } catch (e) {}
+  const blob = await new Promise(r => cv.toBlob(r, 'image/png'));
+  const file = new File([blob], name, { type: 'image/png' });
+  try { if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file] }); return; } } catch (e) { if (e && e.name === 'AbortError') return; }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+function saveCert() { saveImage(certificate(), `ランパズル_走破証明書.png`); }
+$('cert').addEventListener('click', saveCert);
+
+// ---------- 新しい実績の検出 ----------
+function newlyUnlocked() {
+  const seen = loadSeen() || new Set();
+  const fresh = [...unlocked.keys()].filter(id => !seen.has(id));
+  saveSeen(new Set([...seen, ...unlocked.keys()]));
+  return fresh;
+}
+
+// ---------- 重い計算は別スレッドで ----------
+function work(msg, onProgress) {
+  return new Promise((resolve, reject) => {
+    let w;
+    try { w = new Worker('worker.js'); } catch (e) { w = null; }
+    if (!w) {
+      if (msg.cmd === 'rank') Core.rankPrefs(msg.points, msg.prefs, onProgress).then(resolve, reject);
+      else setTimeout(() => { try { resolve(Core.fitToPref(msg.points, msg.pref, false)); } catch (e) { reject(e); } }, 30);
+      return;
+    }
+    w.onmessage = e => {
+      const m = e.data;
+      if (m.type === 'progress') onProgress && onProgress(m.i, m.n);
+      else if (m.type === 'done') { w.terminate(); resolve(m.result); }
+      else if (m.type === 'error') { w.terminate(); reject(new Error(m.message)); }
+    };
+    w.onerror = e => { w.terminate(); reject(new Error(e.message || '計算に失敗しました')); };
+    w.postMessage(msg);
+  });
+}
+
+// ---------- 記録の追加 ----------
+let parsed = null, fitRes = null, fitFor = null, fileName = '', job = 0, autoTitle = '', lastRank = null;
+const msg = (t, err) => { $('addMsg').textContent = t; $('addMsg').className = err ? 'err' : ''; };
+const prog = (i, n, label) => { $('progRow').hidden = false; $('prog').style.width = (100 * i / n) + '%'; $('progTxt').textContent = label; };
+function resetAdd() { parsed = fitRes = fitFor = lastRank = null; $('title').value = autoTitle = ''; $('file').value = ''; $('pick').hidden = true; $('progRow').hidden = true; $('prev').textContent = ''; $('save').disabled = true; msg(''); }
+
+$('openAdd').addEventListener('click', () => { $('add').hidden = false; resetAdd(); $('add').scrollIntoView({ behavior: 'smooth', block: 'start' }); });
+$('cancel').addEventListener('click', () => { job++; $('add').hidden = true; resetAdd(); });
+
+$('file').addEventListener('change', async () => {
+  const f = $('file').files[0]; if (!f) return;
+  const my = ++job; fileName = f.name;
+  $('pick').hidden = true; $('save').disabled = true; $('prev').textContent = '';
+  try {
+    const data = /\.gpx$/i.test(f.name) ? await f.text() : await f.arrayBuffer();
+    parsed = Core.parseFile(f.name, data);
+  } catch (e) { msg(e.message || 'ファイルを読めませんでした', true); return; }
+  const t = parsed.moving || parsed.elapsed;
+  msg(`${ymd(parsed.start)}　${(parsed.distance / 1000).toFixed(2)} km　${Core.fmtDur(t)}　を読み込みました。どの県に似ているか調べています…`);
+  let rank;
+  try { rank = await work({ cmd: 'rank', points: parsed.points, prefs }, (i, n) => my === job && prog(i, n, `${i} / ${n} 県`)); }
+  catch (e) { if (my === job) msg('判定に失敗しました：' + e.message, true); return; }
+  if (my !== job) return;
+  lastRank = rank; $('progRow').hidden = true;
+  const s = $('pref'); s.textContent = '';
+  const g1 = h('optgroup'); g1.label = '似ている順の候補';
+  rank.slice(0, 3).forEach((r, i) => g1.append(h('option', { value: r.id }, `${i + 1}位　${r.name}${byPref.has(r.id) ? '（上書き）' : ''}`)));
+  const g2 = h('optgroup'); g2.label = 'すべての県';
+  prefs.forEach(p => g2.append(h('option', { value: p.id }, p.name + (byPref.has(p.id) ? '（上書き）' : ''))));
+  s.append(g1, g2); s.value = String(rank[0].id);
+  msg(`いちばん似ているのは${rank[0].name}でした。ちがう県なら選び直してください。`);
+  $('pick').hidden = false;
+  doFit();
+});
+$('pref').addEventListener('change', doFit);
+
+async function doFit() {
+  const id = +$('pref').value, pr = prefs.find(p => p.id === id), my = ++job;
+  $('save').disabled = true; $('prev').textContent = '';
+  if (!$('title').value || $('title').value === autoTitle) $('title').value = autoTitle = pr.name + '一周';
+  prog(1, 2, pr.name + 'の形に合わせています…');
+  try { fitRes = await work({ cmd: 'fit', points: parsed.points, pref: pr }); }
+  catch (e) { if (my === job) msg('形合わせに失敗しました：' + e.message, true); return; }
+  if (my !== job) return;
+  fitFor = pr; $('progRow').hidden = true;
+  $('prev').append(fig(miniSvg(pr.polys.flat(), fitRes.fitted, 10, 0), `${pr.name}に重ねた形（ずれ平均${fitRes.error_km.toFixed(1)} km）`), fig(miniSvg([], fitRes.track, 14, 1), '実際に走った道'));
+  $('save').disabled = false;
+}
+
+$('save').addEventListener('click', async () => {
+  if (!parsed || !fitRes || !fitFor) return;
+  const t = parsed.moving || parsed.elapsed, tr = fitRes.track;
+  const xs = tr.map(p => p[0]), ys = tr.map(p => p[1]), lat = ys.reduce((a, b) => a + b, 0) / ys.length;
+  const rec = {
+    id: 'r' + Date.now().toString(36), pref_id: fitFor.id, pref: fitFor.name, date: ymd(parsed.start), start: new Date(parsed.start).toISOString(),
+    title: ($('title').value || fitFor.name + '一周').slice(0, 40), source: parsed.source, file: fileName,
+    distance_km: +(parsed.distance / 1000).toFixed(2),
+    moving: parsed.moving ? Core.fmtDur(parsed.moving) : '', elapsed: parsed.elapsed ? Core.fmtDur(parsed.elapsed) : '',
+    pace: Core.fmtPace(t, parsed.distance), avg_hr: parsed.avgHr || null,
+    fit: { scale: +fitRes.scale.toFixed(1), rotation_deg: +fitRes.rotation_deg.toFixed(1), error_km: +fitRes.error_km.toFixed(1) },
+    score: +fitRes.score.toFixed(4),
+    rank_top: lastRank ? lastRank[0].id : null, rank_ratio: lastRank && lastRank[1] ? +(lastRank[1].score / lastRank[0].score).toFixed(2) : null,
+    closed_m: Math.round(hav(parsed.points[0], parsed.points[parsed.points.length - 1])),
+    extent_km: +Math.max((Math.max(...xs) - Math.min(...xs)) * 111.32 * Math.cos(lat * Math.PI / 180), (Math.max(...ys) - Math.min(...ys)) * 110.574).toFixed(2),
+    fitted: fitRes.fitted, track: tr, added: new Date().toISOString(),
+  };
+  runs = runs.filter(r => r.pref_id !== rec.pref_id).concat(rec);
+  const ok = saveRuns(); index(); refresh();
+  $('add').hidden = true; resetAdd(); select(rec.pref_id);
+  if (!ok) alert('この端末に保存できませんでした（プライベートブラウズなど）。バックアップを書き出しておいてください。');
+  await celebrate(newlyUnlocked(), 'run', rec);
+});
+
+// ---------- バックアップ ----------
+$('exp').addEventListener('click', () => {
+  const blob = new Blob([JSON.stringify({ app: 'prefpuzzle', version: 1, exported: new Date().toISOString(), runs })], { type: 'application/json' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+  a.download = `ランパズル_バックアップ_${ymd(Date.now())}.json`; document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  $('bkMsg').textContent = `${runs.length}件の記録を書き出しました。`;
+});
+$('imp').addEventListener('change', async () => {
+  const f = $('imp').files[0]; if (!f) return;
+  try {
+    const j = JSON.parse(await f.text()); const list = Array.isArray(j) ? j : j.runs;
+    if (!Array.isArray(list)) throw new Error();
+    const ok = list.filter(r => r && r.pref_id && Array.isArray(r.fitted) && Array.isArray(r.track));
+    const m = new Map(runs.map(r => [r.pref_id, r])); ok.forEach(r => m.set(r.pref_id, r));
+    runs = [...m.values()]; saveRuns(); index(); refresh();
+    $('bkMsg').textContent = `${ok.length}件の記録を戻しました。`;
+    await celebrate(newlyUnlocked(), 'import');
+  } catch (e) { $('bkMsg').textContent = 'このファイルはバックアップとして読めませんでした。'; }
+  $('imp').value = '';
+});
+
+// ---------- 起動 ----------
+(async () => {
+  try {
+    prefs = await fetch('prefs.json').then(r => { if (!r.ok) throw 0; return r.json(); });
+    runs = loadStored() || [];
+  } catch (e) { $('status').textContent = '地図データを読み込めませんでした。'; return; }
+  index();
+  if (!loadSeen()) saveSeen(new Set(unlocked.keys()));   // 初回は今ある実績を「見た」ことにする
+  refresh(); $('status').textContent = '';
+  const last = [...runs].sort((a, b) => Ach.startOf(b) - Ach.startOf(a))[0];
+  if (last) select(last.pref_id);
+})();
+
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+}
