@@ -301,7 +301,9 @@ const Team = (() => {
       if (/rate|seconds|too many/i.test(m)) throw new Error('メールを送れる回数の上限に達しました。少し時間をおいてから、もう一度送ってください。');
       if (/not authorized/i.test(m)) throw new Error('このアドレスにはまだメールを送れない設定になっています。' + ADMIN + 'にメール送信の設定を確認してもらってください。');
       if (/invalid/i.test(m)) throw new Error('メールアドレスを確かめてください。');
-      if (!error.status || error.status >= 500) throw new Error(DOWN);
+      if (/sending|smtp|mail/i.test(m)) throw new Error('サーバーからメールを送れませんでした。' + ADMIN + 'にメール送信（SMTP）の設定を確認してもらってください。（' + m + '）');
+      if (!error.status) throw new Error(DOWN + '（' + m + '）');
+      if (error.status >= 500) throw new Error('サーバーでエラーが起きました（' + error.status + '：' + m + '）');
       throw new Error('コードを送れませんでした（' + m + '）');
     }
   }
