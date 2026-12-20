@@ -2,7 +2,7 @@
 const NS = 'http://www.w3.org/2000/svg';
 const DATA_KEY = 'prefpuzzle.data', OLD_KEY = 'prefpuzzle.runs.v1', SEEN = 'prefpuzzle.seen.v1', INST = 'prefpuzzle.install.closed';
 const DATA_VERSION = 3;
-const APP_VERSION = '2026-12-20c';   // 報告メールに入れる版
+const APP_VERSION = '2026-12-20d';   // 報告メールに入れる版
 const $ = id => document.getElementById(id);
 const REG = Ach.REG;
 const FONT = '"Zen Kaku Gothic New","Hiragino Sans","Yu Gothic",sans-serif';
@@ -720,7 +720,7 @@ $('imp').addEventListener('change', async () => {
 });
 
 // ---------- ホーム画面に追加する案内 ----------
-// ホーム画面から開いているときは出さない。閉じたらこのブラウザでは14日間出さない
+// ホーム画面から開いているときは出さない。ブラウザで開いているときは毎回出す（閉じてもその回だけ）
 let deferredPrompt = null;
 addEventListener('beforeinstallprompt', e => { e.preventDefault(); deferredPrompt = e; if (data) showInstall(); });
 function showInstall(force) {
@@ -731,7 +731,6 @@ function showInstall(force) {
     b.append(h('b', {}, 'いまはホーム画面のアプリとして開いています'), h('p', {}, 'このまま使えば大丈夫です。記録はこのアプリの中に保存されます。'));
     $('install').hidden = false; return;
   }
-  if (!force) { try { const t = +localStorage.getItem(INST); if (t && Date.now() - t < 14 * 86400000) return; } catch (e) {} }
   const ua = navigator.userAgent;
   const ios = /iPhone|iPad|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   const inApp = /Line\/|Instagram|FBAN|FBAV|Twitter|MicroMessenger/i.test(ua);
@@ -747,7 +746,7 @@ function showInstall(force) {
     : 'ホーム画面から開くと、記録が消えにくくなります。記録はブラウザとホーム画面のアプリで別々に保存されるので、使うのはどちらか一方にしてください。'));
   $('install').hidden = false;
 }
-$('instClose').addEventListener('click', () => { $('install').hidden = true; try { localStorage.setItem(INST, String(Date.now())); } catch (e) {} });
+$('instClose').addEventListener('click', () => { $('install').hidden = true; });   // 閉じるのはその回だけ。次に開いたときはまた出す
 
 // ---------- 起動 ----------
 (async () => {
