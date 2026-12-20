@@ -2,6 +2,7 @@
 const NS = 'http://www.w3.org/2000/svg';
 const DATA_KEY = 'prefpuzzle.data', OLD_KEY = 'prefpuzzle.runs.v1', SEEN = 'prefpuzzle.seen.v1', INST = 'prefpuzzle.install.closed';
 const DATA_VERSION = 3;
+const APP_VERSION = '2026-12-20b';   // 報告メールに入れる版
 const $ = id => document.getElementById(id);
 const REG = Ach.REG;
 const FONT = '"Zen Kaku Gothic New","Hiragino Sans","Yu Gothic",sans-serif';
@@ -633,6 +634,27 @@ async function draftFit(id) {
   $('dPrev').append(fig(miniSvg(pr.polys.flat(), f.fitted, 10, 0), `${pr.name}に重ねた形（ずれ ${(f.score * 100).toFixed(1)}%。小さいほど似ている）`), fig(miniSvg([], f.track, 14, 1), 'コース'));
 }
 
+// ---------- お知らせ（news.json に新しい順で書く。読んでいないものがあれば、メニューに印を付ける） ----------
+const NEWS = 'prefpuzzle.news.seen';
+let news = [];
+async function loadNews() {
+  try { news = await fetch('news.json', { cache: 'no-store' }).then(r => r.ok ? r.json() : []); } catch (e) { news = []; }
+  markNews();
+}
+function markNews() {
+  let seen = ''; try { seen = localStorage.getItem(NEWS) || ''; } catch (e) {}
+  const fresh = news.length && news[0].id !== seen;
+  $('openMenu').classList.toggle('dot', !!fresh); $('mNews').classList.toggle('dot', !!fresh);
+  $('newsSub').textContent = fresh ? '新しいお知らせがあります' : 'アップデートの内容';
+}
+$('mNews').addEventListener('click', () => {
+  const ul = h('ul', { className: 'news' });
+  if (!news.length) ul.append(h('li', {}, 'お知らせはまだありません。'));
+  for (const n of news.slice(0, 20)) { const li = h('li'); li.append(h('small', {}, n.date), h('b', {}, n.title)); const pl = h('ul'); (n.points || []).forEach(p => pl.append(h('li', {}, p))); li.append(pl); ul.append(li); }
+  if (news.length) { try { localStorage.setItem(NEWS, news[0].id); } catch (e) {} markNews(); }
+  dialog('お知らせ', 'お知らせ', '', null, [], ul);
+});
+
 // ---------- バックアップ ----------
 // 別のデータ（バックアップやアカウントの写し）を個人の記録に混ぜる。同じ記録は上書き。ただし実際に走った道は消さない
 function mergeInto(inc) {
@@ -706,6 +728,7 @@ $('instClose').addEventListener('click', () => { $('install').hidden = true; try
   const last = sorted(reps)[0]; if (last) select(last.pref_id);
   showInstall();
   if (!first) { const fresh = newlyUnlocked(); if (fresh.length) await celebrate(fresh, 'update'); }
+  loadNews();
   if (typeof Team !== 'undefined') Team.start();
 })();
 

@@ -1,6 +1,6 @@
 'use strict';
-// ---------- 共同モード（チーム）とアカウント ----------
-// サーバーは Supabase。設定は config.js。設定が空なら共同モードは「準備中」と出るだけで、個人モードはそのまま使える。
+// ---------- チームパズル（チーム）とアカウント ----------
+// サーバーは Supabase。設定は config.js。設定が空ならチームパズルは「準備中」と出るだけで、個人モードはそのまま使える。
 // チームに送るのは、県の形にはめた軌跡と記録の数字だけ。実際に走った道（track）は送らない。
 const Team = (() => {
   const CFG = window.RP_CONFIG || {};
@@ -8,8 +8,8 @@ const Team = (() => {
     ? supabase.createClient(CFG.url, CFG.key, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false, storageKey: 'prefpuzzle.auth' } })
     : null;
   const ST = 'prefpuzzle.team', CACHE = 'prefpuzzle.teamcache.';
-  const ADMIN = CFG.admin || 'アプリの管理者';
-  const DOWN = `サーバーにつながりません。しばらくしても直らないときは、サーバーがお休み中かもしれません。${ADMIN}に再開を頼んでください。`;
+  const REPORT_TO = CFG.report || '';
+  const DOWN = 'サーバーにつながりません。しばらくたっても直らないときは、サーバーがお休み中かもしれません。「管理者に報告」から知らせてください。';
   const MSG = {
     too_many_teams: '参加できるチームは1人5つまでです。', team_full: 'このチームは10人で満員です。',
     bad_code: '招待コードが見つかりません。作り直された可能性があるので、新しいリンクをもらってください。',
@@ -19,7 +19,7 @@ const Team = (() => {
   let st = { queue: [], copy: true };
   try { st = { ...st, ...JSON.parse(localStorage.getItem(ST) || '{}') }; } catch (e) {}
   const persist = () => { try { localStorage.setItem(ST, JSON.stringify(st)); } catch (e) {} };
-  let me = null, teams = [], down = false, pendingJoin = null, codeFor = null, lastCopy = '';
+  let me = null, teams = [], down = false, pendingJoin = null, codeFor = null, lastCopy = '', scr = 'home', lastErr = null;
   const offline = () => navigator.onLine === false;
 
   // ---------- 小さな道具 ----------
@@ -30,8 +30,29 @@ const Team = (() => {
   }
   function explain(e) {
     if (offline()) return '電波がつながっていないようです。つながってからもう一度試してください。';
+    lastErr = { msg: (e && e.message) || String(e), code: (e && e.code) || '', at: new Date() };
     if (e && e.net) { markDown(true); return DOWN; }
     return MSG[e && e.message] || ('うまくいきませんでした（' + (e && e.message) + '）');
+  }
+  // 想定していたエラー（招待コード違いなど）以外は、報告ボタンを付けて出す
+  function errToast(e) {
+    const t = explain(e), known = !offline() && e && MSG[e.message];
+    toast(t, !known && !offline() && REPORT_TO ? ['管理者に報告', report] : null, 8000);
+  }
+  // メールアプリを開いて、エラーの内容を入れた下書きを作る。送るかどうかは本人が決める
+  function report() {
+    if (!REPORT_TO) return;
+    const e = lastErr || {};
+    const body = ['何をしていたときに起きたか、分かる範囲で書いてください：', '', '', '---- ここから下は自動で入れた情報です ----',
+      `日時：${(e.at || new Date()).toLocaleString('ja-JP')}`, `内容：${e.msg || '（なし）'}`, `コード：${e.code || '（なし）'}`,
+      `画面：${view ? 'チーム「' + view.team.name + '」' : '個人の地図'}／${scr}`, `ログイン：${me ? 'あり' : 'なし'}`, `電波：${navigator.onLine === false ? 'なし' : 'あり'}`,
+      `アプリ：${typeof APP_VERSION !== 'undefined' ? APP_VERSION : '?'}`, `端末：${navigator.userAgent}`].join('\n');
+    location.href = 'mailto:' + REPORT_TO + '?subject=' + encodeURIComponent('ランパズル エラー報告') + '&body=' + encodeURIComponent(body);
+  }
+  function downNote() {
+    const p = h('div', { className: 'warnline' }); p.append(h('span', {}, DOWN));
+    if (REPORT_TO) { const b = btn('管理者に報告', report, true); b.className = 'mini'; p.append(b); }
+    return p;
   }
   function markDown(v) { if (down !== v) { down = v; drawBar(); } }
   const uuid = () => crypto.randomUUID ? crypto.randomUUID() : ([1e7] + -1e3 + -4e3 + -8e3 + -1e11).replace(/[018]/g, c => (c ^ crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> c / 4).toString(16));
@@ -45,10 +66,98 @@ const Team = (() => {
   const btn = (label, fn, sub) => { const b = h('button', { type: 'button', className: sub ? 'sub' : '' }, label); b.addEventListener('click', fn); return b; };
   const choose = (id, opts) => { const s = h('select', { id }); opts.forEach(([v, t]) => s.append(h('option', { value: v }, t))); return s; };
 
+  // ---------- チャット（チームの地図の下） ----------
+  // 発言はサーバーの team_messages。ピースをはめた出来事は、チームの記録から作って一緒に並べる（サーバーには書かない）
+  const Chat = (() => {
+    let msgs = [], ch = null, poll = null, tid = null, obs = null;
+    const t2 = s => { const d = new Date(s); return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
+    function show(on) { const s = $('chat'); if (s) s.hidden = !on; }
+    function unread() { if (!tid || !me) return 0; const seen = (st.chatSeen || {})[tid] || 0; return msgs.filter(m => m.id > seen && m.author !== me.id).length; }
+    function markSeen() {
+      if (!tid || !msgs.length) return;
+      st.chatSeen = st.chatSeen || {}; const mx = Math.max(...msgs.map(m => m.id));
+      if ((st.chatSeen[tid] || 0) < mx) { st.chatSeen[tid] = mx; persist(); drawBar(); }
+    }
+    async function load() {
+      if (!sb || !me || !tid) return;
+      const my = tid;
+      try {
+        const rows = await q(sb.from('team_messages').select('id,author,author_name,body,created_at').eq('team_id', my).order('id', { ascending: false }).limit(100));
+        if (my !== tid) return;
+        msgs = rows.slice().sort((a, b) => a.id - b.id); draw(); drawBar();
+        if (visible) markSeen();
+      } catch (e) { if (e.net) markDown(true); }
+    }
+    let visible = false;
+    function open(v) {
+      leave(); tid = v.team.id; msgs = []; draw(); load();
+      if (sb && sb.channel) {
+        try {
+          ch = sb.channel('chat-' + tid).on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'team_messages', filter: 'team_id=eq.' + tid }, p => {
+            if (p.new && !msgs.some(m => m.id === p.new.id)) { msgs.push(p.new); draw(); drawBar(); if (visible) markSeen(); }
+          }).subscribe();
+        } catch (e) { ch = null; }
+      }
+      poll = setInterval(() => { if (!document.hidden) load(); }, 30000);   // すぐ届く仕組みが切れていても、30秒ごとに読み直す
+      const sec = $('chat');
+      if (sec && 'IntersectionObserver' in window) { obs = new IntersectionObserver(es => { visible = es.some(x => x.isIntersecting); if (visible) markSeen(); }); obs.observe(sec); }
+    }
+    function leave() {
+      if (ch) { try { sb.removeChannel(ch); } catch (e) {} ch = null; }
+      clearInterval(poll); poll = null; tid = null; msgs = []; visible = false;
+      if (obs) { obs.disconnect(); obs = null; }
+    }
+    function draw() {
+      const ul = $('chatList'); if (!ul) return;
+      const atEnd = ul.scrollHeight - ul.scrollTop - ul.clientHeight < 40;
+      ul.textContent = '';
+      if (!view || view.team.id !== tid) return;
+      const since = msgs.length >= 100 ? Date.parse(msgs[0].created_at) : 0;
+      const evs = view.ctx.runs.filter(r => r._at && Date.parse(r._at) >= since).map(r => ({ ev: true, at: r._at, r }));
+      const all = [...msgs.map(m => ({ at: m.created_at, m })), ...evs].sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).slice(-150);
+      if (!all.length) ul.append(h('li', { className: 'ev' }, 'まだ何もありません。今日のコースのことなど、気軽にどうぞ。'));
+      for (const x of all) {
+        if (x.ev) { ul.append(h('li', { className: 'ev' }, `${t2(x.at)}　${x.r.author_name || '元メンバー'}さんが${x.r.pref}のピースをはめました（${x.r.distance_km} km）`)); continue; }
+        const m = x.m, mine = me && m.author === me.id;
+        const li = h('li', { className: 'msg' + (mine ? ' mine' : '') });
+        const head = h('div', { className: 'mh' }); head.append(h('b', {}, m.author_name || '元メンバー'), h('span', {}, t2(m.created_at)));
+        if (mine || isOwner(view)) { const d = h('button', { type: 'button', className: 'mdel', ariaLabel: 'この発言を消す' }, '消す'); d.addEventListener('click', () => remove(m)); head.append(d); }
+        li.append(head, h('p', {}, m.body));
+        ul.append(li);
+      }
+      if (atEnd || !ul.dataset.drawn) ul.scrollTop = ul.scrollHeight;
+      ul.dataset.drawn = '1';
+    }
+    async function send() {
+      const inp = $('chatIn'), body = inp.value.trim();
+      if (!body) return;
+      if (body.length > 500) { toast('500文字までです'); return; }
+      if (!needOnline()) return;
+      $('chatSend').disabled = true;
+      try {
+        const row = await q(sb.from('team_messages').insert({ team_id: tid, author: me.id, body }).select('id,author,author_name,body,created_at').single());
+        if (row && !msgs.some(m => m.id === row.id)) msgs.push(row);
+        inp.value = ''; draw(); markSeen();
+        $('chatList').scrollTop = $('chatList').scrollHeight;
+      } catch (e) { errToast(e); }
+      $('chatSend').disabled = false;
+    }
+    async function remove(m) {
+      const ok = await dialog('チャット', 'この発言を消しますか？', `「${m.body.slice(0, 40)}${m.body.length > 40 ? '…' : ''}」`, null, [], null, '消す');
+      if (!ok || !needOnline()) return;
+      try { await q(sb.from('team_messages').delete().eq('id', m.id)); msgs = msgs.filter(x => x.id !== m.id); draw(); } catch (e) { errToast(e); }
+    }
+    function bind() {
+      $('chatSend').addEventListener('click', send);
+      $('chatIn').addEventListener('keydown', e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); send(); } });
+    }
+    return { show, unread, open, leave, runsChanged: () => draw(), bind, reload: load };
+  })();
+
   // ---------- サーバーの記録 → アプリの記録 ----------
   function toRec(row) {
     const p = prefOf(row.pref_id);
-    return { ...row.rec, id: row.id, pref_id: row.pref_id, pref: p ? p.name : '', author: row.author, author_name: row.author_name, with_users: row.with_users || [] };
+    return { ...row.rec, id: row.id, pref_id: row.pref_id, pref: p ? p.name : '', author: row.author, author_name: row.author_name, with_users: row.with_users || [], _at: row.created_at };
   }
   function build(team, s) {
     const pend = st.queue.filter(o => o.type === 'add' && o.team === team.id).map(o => o.row);
@@ -79,7 +188,7 @@ const Team = (() => {
     st.last = id; persist();
     // この端末で初めて開くチームは、サーバーから読んだあとに「見た」ことにする（参加した直後にお祝いが山ほど出ないように）
     index(); if (c && !loadSeen()) saveSeen(new Set(unlocked.keys()));
-    sel = null; refresh(); showLatest(); openPanel(null);
+    sel = null; refresh(); showLatest(); openPanel(null); Chat.open(view);
     window.scrollTo({ top: 0, behavior: 'smooth' });
     await reload(id, false);
   }
@@ -94,19 +203,19 @@ const Team = (() => {
       const s = await fetchTeam(id); cachePut(id, s); markDown(false);
       const t = teams.findIndex(x => x.id === id); if (t >= 0) teams[t] = s.team;
       if (!view || view.team.id !== id) return;
-      const keep = sel; view = build(s.team, s);
+      const keep = sel; view = build(s.team, s); Chat.runsChanged(view);
       const first = !loadSeen(); index(); refresh();
       if (keep && byPref.has(keep)) select(keep); else showLatest();
       if (first) saveSeen(new Set(unlocked.keys()));
       else { const fresh = newlyUnlocked(); if (fresh.length && !quiet) await celebrate(fresh, 'team'); }
     } catch (e) {
       if (e.message === 'not_member') { toast('このチームのメンバーではなくなりました'); teams = teams.filter(x => x.id !== id); try { localStorage.removeItem(CACHE + id); } catch (er) {} if (view && view.team.id === id) close(); return; }
-      if (!quiet) toast(e.net || offline() ? 'サーバーにつながらないので、最後に見た内容を出しています' : explain(e), null, 4000);
+      if (!quiet) { if (e.net || offline()) toast('サーバーにつながらないので、最後に見た内容を出しています', null, 4000); else errToast(e); }
       if (e.net) markDown(true);
     }
   }
   function close() {
-    view = null; index(); sel = null; refresh(); showLatest();
+    Chat.leave(); view = null; index(); sel = null; refresh(); showLatest();
     const fresh = newlyUnlocked(); if (fresh.length) celebrate(fresh, 'import');
   }
 
@@ -115,15 +224,25 @@ const Team = (() => {
     const bar = $('viewBar'); if (!bar) return;
     bar.textContent = ''; bar.hidden = !view;
     $('openAdd').textContent = view ? '＋ チームに記録を追加' : '＋ 記録を追加';
+    Chat.show(!!view);
     if (!view) return;
     const active = view.members.filter(m => !m.left_at).length;
-    const left = h('div'); left.append(h('b', {}, `チーム「${view.team.name}」`), h('span', {}, `　${active}人で埋めている地図`));
+    const top = h('div', { className: 'vb-top' });
+    const name = h('h2', { className: 'vb-name' }, view.team.name);
+    const acts = h('div', { className: 'vb-acts' });
+    const n = Chat.unread();
+    acts.append(btn('チャット' + (n ? ` ${n > 99 ? '99+' : n}` : ''), () => $('chat').scrollIntoView({ behavior: 'smooth' }), true), btn('設定', () => go('settings'), true), btn('個人の地図へ', () => close(), true));
+    acts.querySelectorAll('button').forEach(b => b.className = 'mini' + (b.textContent.startsWith('チャット ') ? ' badge' : ''));
+    top.append(name, acts);
+    const mem = h('button', { type: 'button', className: 'vb-mem' }, `${active}人が参加中 ›`);
+    mem.addEventListener('click', () => go('members'));
+    bar.append(top, mem);
     const waiting = st.queue.filter(o => o.type === 'add' && o.team === view.team.id).length;
-    if (down || offline()) left.append(h('p', { className: 'warnline' }, offline() ? '電波がつながっていません。最後に見た内容を出しています。' : DOWN));
-    if (waiting) left.append(h('p', { className: 'warnline' }, `送信待ちの記録 ${waiting}件（つながったら自動で送ります）`));
-    const right = h('div', { className: 'row', style: 'margin:0' });
-    right.append(btn('チームの設定', () => { openPanel('team'); render(); }, true), btn('個人の地図に戻る', () => close(), true));
-    bar.append(left, right);
+    if (offline()) bar.append(h('p', { className: 'warnline' }, '電波がつながっていません。最後に見た内容を出しています。'));
+    else if (down) bar.append(downNote());
+    if (waiting) bar.append(h('p', { className: 'warnline' }, `送信待ちの記録 ${waiting}件（つながったら自動で送ります）`));
+    // 長いチーム名は、2行に収まるまで文字を小さくする
+    requestAnimationFrame(() => { let size = 40; name.style.fontSize = size + 'px'; while (size > 18 && name.scrollHeight > size * 1.25 * 2 + 2) { size -= 2; name.style.fontSize = size + 'px'; } });
   }
   function byline(v, r) {
     const p = h('p', { className: 'byline' });
@@ -152,7 +271,7 @@ const Team = (() => {
   async function setRep(v, pid, runId) {
     if (!needOnline()) return;
     try { await q(sb.from('team_reps').upsert({ team_id: v.team.id, pref_id: pid, run_id: runId }, { onConflict: 'team_id,pref_id' })); }
-    catch (e) { toast(explain(e), null, 5000); return; }
+    catch (e) { errToast(e); return; }
     v.ctx.rep[pid] = runId; index(); refresh(); select(pid); toast('チームの代表を切り替えました');
     reload(v.team.id, true);
   }
@@ -160,7 +279,7 @@ const Team = (() => {
     if (!needOnline()) return;
     const ok = await dialog('記録を消す', 'この記録を消しますか？', `${r.date}「${r.title}」（${names(v, r)}）を、チーム全員の地図から消します。チームの記録は元に戻せません。`, null, [], null, '消す');
     if (!ok) return;
-    try { await q(sb.from('team_runs').delete().eq('id', r.id)); } catch (e) { toast(explain(e), null, 5000); return; }
+    try { await q(sb.from('team_runs').delete().eq('id', r.id)); } catch (e) { errToast(e); return; }
     v.ctx.runs = v.ctx.runs.filter(x => x.id !== r.id); if (v.ctx.rep[r.pref_id] === r.id) delete v.ctx.rep[r.pref_id];
     index(); refresh(); select(r.pref_id); toast('消しました');
     reload(v.team.id, true);
@@ -171,7 +290,7 @@ const Team = (() => {
     try {
       await q(sb.from('team_runs').update({ pref_id: upd.pref_id, rec }).eq('id', r.id));
       await q(sb.from('team_reps').upsert({ team_id: v.team.id, pref_id: upd.pref_id, run_id: r.id }, { onConflict: 'team_id,pref_id' }));
-    } catch (e) { toast(explain(e), null, 5000); return; }
+    } catch (e) { errToast(e); return; }
     const from = r.pref_id; Object.assign(r, upd);
     if (v.ctx.rep[from] === r.id) delete v.ctx.rep[from]; v.ctx.rep[upd.pref_id] = r.id;
     index(); refresh(); select(upd.pref_id); toast(upd.pref + 'に付け替えました');
@@ -180,7 +299,7 @@ const Team = (() => {
   }
   // チームに送る形：実際に走った道・ファイル名・チーム用の項目を外し、はめた形の点を間引く
   function strip(r) {
-    const { track, file, id, pref_id, author, author_name, with_users, ...rest } = r;
+    const { track, file, id, pref_id, author, author_name, with_users, _at, ...rest } = r;
     return { ...rest, fitted: thin(r.fitted, 800) };
   }
   function addOptions() {
@@ -197,7 +316,7 @@ const Team = (() => {
     const l = h('label', { className: 'chk' }); l.append(h('input', { type: 'checkbox', id: 'alsoMine', checked: true }), '自分の地図にも入れる'); box.append(l);
   }
   async function addRun(v, rec) {
-    if (!me) { toast('ログインが切れています。メニューの共同モードからログインしてください', null, 5000); return; }
+    if (!me) { toast('ログインが切れています。メニューの「チームパズル」からログインしてください', null, 5000); return; }
     const withIds = [...document.querySelectorAll('#teamOpts input[name=with]:checked')].map(x => x.value);
     const also = !$('alsoMine') || $('alsoMine').checked;
     const id = uuid();
@@ -216,7 +335,7 @@ const Team = (() => {
     st.queue.push({ type: 'ach', team: v.team.id, rows }); persist(); flush();
   }
   async function copyToPersonal(r) {
-    const { author, author_name, with_users, ...rec } = r;
+    const { author, author_name, with_users, _at, ...rec } = r;
     data.runs.push({ ...rec, track: null }); data.rep[rec.pref_id] = rec.id; save();
     toast('自分の地図にも入れました（個人の地図に戻ると見られます）', null, 3500);
     select(r.pref_id);
@@ -261,7 +380,7 @@ const Team = (() => {
   }
   async function restoreCopy(ask) {
     let row;
-    try { row = await q(sb.from('personal_copies').select('data,updated_at').eq('user_id', me.id).maybeSingle()); } catch (e) { toast(explain(e), null, 5000); return; }
+    try { row = await q(sb.from('personal_copies').select('data,updated_at').eq('user_id', me.id).maybeSingle()); } catch (e) { errToast(e); return; }
     if (!row) { if (!ask) toast('アカウントにはまだ写しがありません'); return; }
     let inc; try { inc = migrate(row.data); } catch (e) { toast('写しを読めませんでした'); return; }
     const n = inc.runs.filter(r => !data.runs.some(x => x.id === r.id)).length;
@@ -299,9 +418,9 @@ const Team = (() => {
     if (error) {
       const m = error.message || '';
       if (/rate|seconds|too many/i.test(m)) throw new Error('メールを送れる回数の上限に達しました。少し時間をおいてから、もう一度送ってください。');
-      if (/not authorized/i.test(m)) throw new Error('このアドレスにはまだメールを送れない設定になっています。' + ADMIN + 'にメール送信の設定を確認してもらってください。');
+      if (/not authorized/i.test(m)) throw new Error('このアドレスにはまだメールを送れない設定になっています。「管理者に報告」から知らせてください。');
       if (/invalid/i.test(m)) throw new Error('メールアドレスを確かめてください。');
-      if (/sending|smtp|mail/i.test(m)) throw new Error('サーバーからメールを送れませんでした。' + ADMIN + 'にメール送信（SMTP）の設定を確認してもらってください。（' + m + '）');
+      if (/sending|smtp|mail/i.test(m)) throw new Error('サーバーからメールを送れませんでした。「管理者に報告」から知らせてください。（' + m + '）');
       if (!error.status) throw new Error(DOWN + '（' + m + '）');
       if (error.status >= 500) throw new Error('サーバーでエラーが起きました（' + error.status + '：' + m + '）');
       throw new Error('コードを送れませんでした（' + m + '）');
@@ -318,19 +437,19 @@ const Team = (() => {
     if (!ok) return;
     try { await sb.auth.signOut(); } catch (e) {}
     if (view) close();
-    me = null; teams = []; clearCaches(); st = { queue: [], copy: st.copy }; persist(); render();
+    me = null; teams = []; clearCaches(); st = { queue: [], copy: st.copy }; persist(); scr = 'home'; render();
   }
 
   // ---------- チームの作成・参加・管理 ----------
   async function act(fn, done) {
     if (!needOnline()) return;
-    try { const r = await fn(); if (done) await done(r); } catch (e) { toast(explain(e), null, 6000); }
+    try { const r = await fn(); if (done) await done(r); } catch (e) { errToast(e); }
     render();
   }
   async function askJoin(code) {
     if (!needOnline()) return;
     let p;
-    try { p = (await q(sb.rpc('team_preview', { p_code: code })))[0]; } catch (e) { toast(explain(e), null, 5000); return; }
+    try { p = (await q(sb.rpc('team_preview', { p_code: code })))[0]; } catch (e) { errToast(e); return; }
     if (!p) { toast(MSG.bad_code, null, 6000); return; }
     if (p.joined) { await loadTeams(); await open(p.id); return; }
     const ok = await dialog('チームに参加', `「${p.name}」に参加しますか？`, `いま${p.members}人のチームです。参加すると、あなたの表示名「${me.name}」がメンバーに見えます。メールアドレスは見えません。`, null, [], null, '参加する');
@@ -339,7 +458,7 @@ const Team = (() => {
   }
   async function share(t) {
     const link = inviteLink(t.invite_code);
-    const text = `都道府県ランパズルのチーム「${t.name}」に招待します。\n${link}\nホーム画面のアプリで使っている人は、メニュー →「共同モード」で招待コード ${t.invite_code} を入れてください。`;
+    const text = `都道府県ランパズルのチーム「${t.name}」に招待します。\n${link}\nホーム画面のアプリで使っている人は、メニュー →「チームパズル」→「チームに参加する」で招待コード ${t.invite_code} を入れてください。`;
     try { if (navigator.share) { await navigator.share({ title: 'ランパズルのチームに招待', text }); return; } } catch (e) { if (e && e.name === 'AbortError') return; }
     try { await navigator.clipboard.writeText(text); toast('招待の文をコピーしました。LINEなどに貼って送ってください', null, 4000); }
     catch (e) { await dialog('招待', '招待の文', 'うまくコピーできなかったので、下の文を長押ししてコピーしてください。', null, [], h('textarea', { value: text, rows: 5, style: 'width:100%' })); }
@@ -368,7 +487,7 @@ const Team = (() => {
     if (!ok) return;
     await act(() => q(sb.rpc('leave_team', { p_team: v.team.id, p_delete_runs: !last && s.value === 'del' })), async () => {
       teams = teams.filter(t => t.id !== v.team.id); try { localStorage.removeItem(CACHE + v.team.id); } catch (e) {}
-      close(); openPanel('team'); toast('チームを抜けました');
+      close(); scr = 'home'; openPanel('team'); render(); toast('チームを抜けました');
     });
   }
   async function kick(v, m) {
@@ -398,15 +517,15 @@ const Team = (() => {
     st.copy = on; persist();
     if (on) { lastCopy = ''; syncCopy(); toast('写しを預けるようにしました'); return; }
     if (!needOnline()) return;
-    try { await q(sb.from('personal_copies').delete().eq('user_id', me.id)); lastCopy = ''; toast('アカウントの写しを消しました'); } catch (e) { toast(explain(e), null, 5000); }
+    try { await q(sb.from('personal_copies').delete().eq('user_id', me.id)); lastCopy = ''; toast('アカウントの写しを消しました'); } catch (e) { errToast(e); }
   }
 
-  // ---------- 共同モードの画面 ----------
+  // ---------- チームパズルの画面 ----------
   async function render() {
     const root = $('teamBody'); if (!root) return;
     root.textContent = '';
     if (!sb) {
-      root.append(h('p', {}, '共同モードは準備中です。もうしばらくお待ちください。個人の地図はこれまで通り使えます。'));
+      root.append(h('p', {}, 'チームパズルは準備中です。もうしばらくお待ちください。個人の地図はこれまで通り使えます。'));
       return;
     }
     if (!me) {
@@ -420,7 +539,7 @@ const Team = (() => {
         if (offline()) { m.textContent = '電波がつながっていないようです。'; return; }
         sendB.disabled = true; m.textContent = '送っています…';
         try { await sendCode(email); codeFor = email; await render(); $('tMsg').textContent = `${email} に6桁のコードを送りました。届かないときは迷惑メールのフォルダも見てください。`; }
-        catch (e) { m.textContent = e.message; sendB.disabled = false; }
+        catch (e) { lastErr = { msg: e.message, at: new Date() }; m.textContent = e.message; if (REPORT_TO) { const b = btn('管理者に報告', report, true); b.className = 'mini'; m.append(' ', b); } sendB.disabled = false; }
       }, !!codeFor);
       f1.append(sendB); root.append(f1);
       if (codeFor) {
@@ -439,7 +558,7 @@ const Team = (() => {
       root.append(m);
       return;
     }
-    // 表示名
+    // 表示名（まだ決めていなければ、ほかの画面より先に決めてもらう）
     const nameRow = field('tName', '表示名（メンバーに見える名前）', { type: 'text', maxLength: 20, value: me.named ? me.name : '' });
     nameRow.append(btn(me.named ? '名前を変える' : '決める', async () => {
       const n = $('tName').value.trim(); if (!n) { toast('名前を入れてください'); return; }
@@ -447,65 +566,98 @@ const Team = (() => {
       await act(() => q(sb.rpc('set_display_name', { p_name: n })), async () => { me.name = n; me.named = true; st.named = true; st.myName = n; persist(); if (view) await reload(view.team.id, true); toast('表示名を「' + n + '」にしました'); });
       if (first && me.named) await afterNamed();
     }, me.named));
-    root.append(h('p', { className: 'note' }, `ログイン中：${me.email || ''}`));
-    if (!me.named) { root.append(h('p', { className: 'msg' }, 'はじめに、チームで表示される名前を決めてください。'), nameRow); return; }
-    if (down) root.append(h('p', { className: 'warnline' }, DOWN));
+    if (!me.named) { root.append(h('p', { className: 'msg' }, 'はじめに、チームで表示される名前を決めてください。本名でなくても大丈夫です。'), nameRow); return; }
+    if (down) root.append(downNote());
+    const back = (to, label) => { const b = btn('‹ ' + (label || '戻る'), () => go(to), true); b.className = 'back'; return b; };
+    const v = view, owner = v && isOwner(v);
 
-    // 開いているチームの設定
-    if (view) {
-      const v = view, owner = isOwner(v), sec = h('section', { className: 'tsec' });
-      sec.append(h('h3', {}, `チーム「${v.team.name}」`));
+    if (scr === 'home') {
+      root.append(h('h3', {}, 'チームを選ぶ'));
+      if (!teams.length) root.append(h('p', { className: 'note' }, 'まだ参加しているチームはありません。チームを作るか、チームメイトからもらった招待で参加してください。'));
+      const list = h('div', { className: 'tlist' });
+      for (const t of teams) {
+        const b = h('button', { type: 'button', className: 'tcard' + (v && v.team.id === t.id ? ' cur' : '') });
+        b.append(h('b', {}, t.name), h('span', {}, (t.owner === me.id ? '管理役　' : '') + (v && v.team.id === t.id ? 'いま表示中' : '開く ›')));
+        b.addEventListener('click', () => open(t.id)); list.append(b);
+      }
+      root.append(list);
+      const r = h('div', { className: 'row' });
+      r.append(btn('＋ チームを作る', () => go('create'), !!teams.length), btn('チームに参加する', () => go('join'), true));
+      root.append(r);
+      const foot = h('div', { className: 'row foot' });
+      foot.append(btn(`アカウント（${me.name}）`, () => go('account'), true));
+      root.append(foot);
+      return;
+    }
+    if (scr === 'create') {
+      root.append(back('home'), h('h3', {}, 'チームを作る'), h('p', { className: 'note' }, 'チームを作ると、招待リンクと招待コードが自動でできます。1人5チームまで、1チーム10人まで。'));
+      const mk = field('tNew', 'チームの名前', { type: 'text', maxLength: 30, placeholder: '例：北大チーム' });
+      root.append(mk);
+      root.append(h('div', { className: 'row' }, ''));
+      root.lastChild.append(btn('チームを作る', () => {
+        const n = $('tNew').value.trim(); if (!n) { toast('チーム名を入れてください'); return; }
+        act(() => q(sb.rpc('create_team', { p_name: n })), async id => { await loadTeams(); scr = 'home'; toast(`「${n}」を作りました。上の「設定」の「招待を送る」で友達を呼べます`, null, 5000); await open(id); });
+      }));
+      return;
+    }
+    if (scr === 'join') {
+      root.append(back('home'), h('h3', {}, 'チームに参加する'),
+        h('p', { className: 'note' }, 'チームメイトから、招待リンクか12文字の招待コードをもらってください。招待リンクを押せば、そのまま参加できます。ホーム画面のアプリで使っているときは、もらったコード（またはリンク）をここに貼ってください。'));
+      const jn = field('tJoin', '招待コード', { type: 'text', maxLength: 120, autocapitalize: 'off', placeholder: '12文字のコード、または招待リンク' });
+      root.append(jn, h('div', { className: 'row' }, ''));
+      root.lastChild.append(btn('参加する', () => { const x = $('tJoin').value.trim(), m = x.match(/join=([0-9a-f]{12})/i), c = m ? m[1] : x.replace(/[^0-9a-f]/gi, ''); if (c.length !== 12) { toast('招待コードを確かめてください'); return; } askJoin(c.toLowerCase()); }));
+      return;
+    }
+    if (scr === 'account') {
+      root.append(back('home'), h('h3', {}, 'アカウント'), h('p', { className: 'note' }, `ログイン中：${me.email || ''}（ほかのメンバーには見えません）`), nameRow);
+      const cp = h('label', { className: 'chk' }); const cb = h('input', { type: 'checkbox', checked: st.copy !== false }); cb.addEventListener('change', () => setCopy(cb.checked));
+      cp.append(cb, '個人の地図の写しをアカウントに預ける（機種変更用。実際に走った道は送りません）'); root.append(cp);
+      if (st.copyAt) root.append(h('p', { className: 'note' }, '最後に預けた日：' + ymd(st.copyAt)));
+      const ar = h('div', { className: 'row' });
+      ar.append(btn('写しから記録を戻す', () => restoreCopy(false), true), btn('ログアウト', logout, true), btn('アカウントを消す', deleteAccount, true));
+      root.append(ar);
+      return;
+    }
+    if (!v) { scr = 'home'; return render(); }
+    if (scr === 'members') {
+      root.append(back(null, '地図に戻る'), h('h3', {}, `${v.team.name}のメンバー`));
       const ul = h('ul', { className: 'members' });
       for (const m of v.members.filter(x => !x.left_at)) {
         const li = h('li'); li.append(h('span', {}, m.name + (m.user_id === v.team.owner ? '（管理役）' : '') + (m.user_id === me.id ? '（あなた）' : '')));
         if (owner && m.user_id !== me.id) li.append(btn('管理役を渡す', () => transfer(v, m), true), btn('外す', () => kick(v, m), true));
         ul.append(li);
       }
-      sec.append(ul);
+      root.append(ul);
       const former = v.members.filter(x => x.left_at);
-      if (former.length) sec.append(h('p', { className: 'note' }, '元メンバー：' + former.map(m => m.name).join('、')));
-      const inv = h('div', { className: 'row' });
-      if (v.team.invite_code) { inv.append(btn('招待を送る', () => share(v.team)), h('span', { className: 'note' }, '招待コード ' + v.team.invite_code)); }
-      if (owner) inv.append(btn('招待リンクを作り直す', async () => {
-        const ok = await dialog('招待リンク', '招待リンクを作り直しますか？', '今までのリンクとコードは使えなくなります。すでにチームにいる人はそのままです。', null, [], null, '作り直す');
-        if (ok) await act(() => q(sb.rpc('regenerate_invite', { p_team: v.team.id })), () => reload(v.team.id, true));
-      }, true));
-      sec.append(inv);
-      if (owner) {
-        const rn = field('tRename', 'チーム名', { type: 'text', maxLength: 30, value: v.team.name });
-        rn.append(btn('変える', () => act(() => q(sb.rpc('rename_team', { p_team: v.team.id, p_name: $('tRename').value })), async () => { await loadTeams(); await reload(v.team.id, true); }), true));
-        sec.append(rn);
-      }
-      const bk = h('div', { className: 'row' });
-      bk.append(btn('チームの記録を書き出す', () => exportTeam(v), true));
-      if (owner) { const id = 'tImp'; bk.append(h('label', { className: 'btn sub', htmlFor: id }, 'チームのバックアップから戻す')); const inp = h('input', { id, type: 'file', accept: '.json,application/json', hidden: true }); inp.addEventListener('change', () => { if (inp.files[0]) importTeam(v, inp.files[0]); }); bk.append(inp); }
-      bk.append(btn('最新にする', () => reload(v.team.id, false), true), btn('チームを抜ける', () => leave(v), true));
-      sec.append(bk);
-      root.append(sec);
+      if (former.length) root.append(h('p', { className: 'note' }, '元メンバー：' + former.map(m => m.name).join('、')));
+      if (v.team.invite_code) { const r = h('div', { className: 'row' }); r.append(btn('友達を招待する', () => share(v.team)), h('span', { className: 'note' }, '招待コード ' + v.team.invite_code)); root.append(r); }
+      return;
     }
-
-    // チームの一覧・作る・参加する
-    const ts = h('section', { className: 'tsec' }); ts.append(h('h3', {}, '参加しているチーム'));
-    if (!teams.length) ts.append(h('p', { className: 'note' }, 'まだありません。チームを作るか、招待リンクやコードで参加してください（1人5チームまで、1チーム10人まで）。'));
-    const tl = h('div', { className: 'row' });
-    for (const t of teams) tl.append(btn((view && view.team.id === t.id ? '● ' : '') + t.name + (t.owner === me.id ? '（管理役）' : ''), () => open(t.id), !(view && view.team.id === t.id)));
-    ts.append(tl);
-    const mk = field('tNew', '新しいチームの名前', { type: 'text', maxLength: 30, placeholder: '例：研究室' });
-    mk.append(btn('チームを作る', () => { const n = $('tNew').value.trim(); if (!n) { toast('チーム名を入れてください'); return; } act(() => q(sb.rpc('create_team', { p_name: n })), async id => { await loadTeams(); toast(`「${n}」を作りました。メニューの「招待を送る」で友達を呼べます`, null, 4000); await open(id); }); }));
-    const jn = field('tJoin', '招待コード', { type: 'text', maxLength: 80, autocapitalize: 'off', placeholder: '12文字のコード、または招待リンク' });
-    jn.append(btn('参加する', () => { const v = $('tJoin').value.trim(), m = v.match(/join=([0-9a-f]{12})/i), c = m ? m[1] : v.replace(/[^0-9a-f]/gi, ''); if (c.length !== 12) { toast('招待コードを確かめてください'); return; } askJoin(c.toLowerCase()); }, true));
-    ts.append(mk, jn);
-    root.append(ts);
-
-    // アカウント
-    const ac = h('section', { className: 'tsec' }); ac.append(h('h3', {}, 'アカウント'), nameRow);
-    const cp = h('label', { className: 'chk' }); const cb = h('input', { type: 'checkbox', checked: st.copy !== false }); cb.addEventListener('change', () => setCopy(cb.checked));
-    cp.append(cb, '個人の地図の写しをアカウントに預ける（機種変更用。実際に走った道は送りません）'); ac.append(cp);
-    if (st.copyAt) ac.append(h('p', { className: 'note' }, '最後に預けた日：' + ymd(st.copyAt)));
-    const ar = h('div', { className: 'row' });
-    ar.append(btn('写しから記録を戻す', () => restoreCopy(false), true), btn('ログアウト', logout, true), btn('アカウントを消す', deleteAccount, true));
-    ac.append(ar); root.append(ac);
+    // 設定
+    root.append(back(null, '地図に戻る'), h('h3', {}, `${v.team.name}の設定`));
+    const inv = h('div', { className: 'row' });
+    if (v.team.invite_code) inv.append(btn('招待を送る', () => share(v.team)), h('span', { className: 'note' }, '招待コード ' + v.team.invite_code));
+    if (owner) inv.append(btn('招待リンクを作り直す', async () => {
+      const ok = await dialog('招待リンク', '招待リンクを作り直しますか？', '今までのリンクとコードは使えなくなります。すでにチームにいる人はそのままです。', null, [], null, '作り直す');
+      if (ok) await act(() => q(sb.rpc('regenerate_invite', { p_team: v.team.id })), () => reload(v.team.id, true));
+    }, true));
+    root.append(inv);
+    if (owner) {
+      const rn = field('tRename', 'チーム名', { type: 'text', maxLength: 30, value: v.team.name });
+      rn.append(btn('変える', () => act(() => q(sb.rpc('rename_team', { p_team: v.team.id, p_name: $('tRename').value })), async () => { await loadTeams(); await reload(v.team.id, true); }), true));
+      root.append(rn);
+    }
+    const bk = h('div', { className: 'row' });
+    bk.append(btn('メンバー', () => go('members'), true), btn('チームの記録を書き出す', () => exportTeam(v), true));
+    if (owner) { const id = 'tImp'; bk.append(h('label', { className: 'btn sub', htmlFor: id }, 'チームのバックアップから戻す')); const inp = h('input', { id, type: 'file', accept: '.json,application/json', hidden: true }); inp.addEventListener('change', () => { if (inp.files[0]) importTeam(v, inp.files[0]); }); bk.append(inp); }
+    bk.append(btn('最新にする', () => reload(v.team.id, false), true), btn('チームを抜ける', () => leave(v), true));
+    root.append(bk);
+    const foot = h('div', { className: 'row foot' });
+    foot.append(btn('ほかのチームを選ぶ', () => go('home'), true), btn('個人の地図に戻る', () => { close(); openPanel(null); }, true));
+    root.append(foot);
   }
+  // 画面の切り替え。to が null なら、パネルを閉じて地図に戻る
+  function go(to) { if (to === null) { openPanel(null); return; } scr = to; openPanel('team'); render(); }
 
   // ログインして名前も決まったら：招待リンクから来ていれば参加、端末が空ならアカウントの写しを勧める
   async function afterNamed() {
@@ -520,7 +672,7 @@ const Team = (() => {
       ['チーム', 'チームに入れた記録（実際に走った道は除く）、表示名、参加しているチームを保存します。見られるのは、そのチームのメンバーだけです。'],
       ['メールアドレス', 'ログインのためだけに保存します。ほかの人には見えません。'],
       ['消し方', '記録は「この記録を消す」、チームの記録は「チームを抜ける」で自分のピースごと消せます。預けた写しは、写しのチェックを外すと消えます。全部まとめて消すときは「アカウントを消す」です。'],
-      ['保存先', `Supabaseというサービスのサーバーです。管理しているのは${ADMIN}です。`],
+      ['保存先', 'Supabaseというサービスのサーバーです。'],
     ].forEach(([k, t]) => { const li = h('li'); li.append(h('b', {}, k), h('span', {}, t)); ul.append(li); });
     dialog('説明', '保存するデータと消し方', '', null, [], ul);
   }
@@ -528,15 +680,16 @@ const Team = (() => {
   async function start() {
     const p = new URLSearchParams(location.search), j = p.get('join');
     if (j) { pendingJoin = j.replace(/[^0-9a-f]/gi, '').slice(0, 12).toLowerCase(); history.replaceState(null, '', location.pathname); }
-    $('mTeam').addEventListener('click', () => { openPanel('team'); render(); if (me) loadTeams().then(render).catch(() => {}); });
+    $('mTeam').addEventListener('click', () => { scr = 'home'; openPanel('team'); render(); if (me) loadTeams().then(render).catch(() => {}); });
     $('mPrivacy').addEventListener('click', privacy);
     $('tClose').addEventListener('click', () => openPanel(null));
+    Chat.bind();
     addEventListener('online', () => { drawBar(); flush(); });
     addEventListener('offline', drawBar);
-    document.addEventListener('visibilitychange', () => { if (!document.hidden && view) reload(view.team.id, true); });
+    document.addEventListener('visibilitychange', () => { if (!document.hidden && view) { reload(view.team.id, true); Chat.reload(); } });
     if (sb) { try { const { data: d } = await sb.auth.getSession(); if (d.session) await afterLogin(d.session.user); } catch (e) {} }
     if (pendingJoin) {
-      openPanel('team'); await render();
+      scr = 'join'; openPanel('team'); await render();
       if (me && me.named) { const c = pendingJoin; pendingJoin = null; await askJoin(c); }
     }
   }
