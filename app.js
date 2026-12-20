@@ -1,8 +1,7 @@
-// app.js — 画面、保存、実績と演出
-{
+// app.js — 画面、保存、実績と演出（team.js からも使うので、ブロックで囲まずに置く）
 const NS = 'http://www.w3.org/2000/svg';
 const DATA_KEY = 'prefpuzzle.data', OLD_KEY = 'prefpuzzle.runs.v1', SEEN = 'prefpuzzle.seen.v1', INST = 'prefpuzzle.install.closed';
-const DATA_VERSION = 2;
+const DATA_VERSION = 3;
 const $ = id => document.getElementById(id);
 const REG = Ach.REG;
 const FONT = '"Zen Kaku Gothic New","Hiragino Sans","Yu Gothic",sans-serif';
@@ -19,9 +18,11 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
 const hav = (a, b) => Math.hypot((a[0] - b[0]) * 111320 * Math.cos((a[1] + b[1]) * Math.PI / 360), (a[1] - b[1]) * 110574);
 const stars = n => '★'.repeat(n) + '☆'.repeat(5 - n);
 
-// data = { version, runs:[...], rep:{県id: 記録id}, lastBackup, sinceBackup, lastNudge }
-let prefs = [], data = null, byPref = new Map(), reps = [], sel = null, unlocked = new Map();
-const runs = () => data.runs;
+// data = { version, runs:[...], rep:{県id: 記録id}, earned:{実績id: 取った日}, lastBackup, sinceBackup, lastNudge }
+// view が null なら個人の地図、チームを開いているときは team.js が作る { team, ctx:{runs, rep, earned}, ... }
+let prefs = [], data = null, byPref = new Map(), reps = [], sel = null, unlocked = new Map(), view = null;
+const cur = () => view ? view.ctx : data;
+const runs = () => cur().runs;
 const prefOf = id => prefs.find(p => p.id === id);
 
 // ---------- 保存とデータ形式の移行 ----------
@@ -33,12 +34,14 @@ function migrate(raw) {
   if (!d.version || d.version < 2) {
     d = { version: 2, runs: d.runs.map(r => ({ ...r, has_time: r.has_time !== false && !!r.start })), rep: {}, lastBackup: 0, sinceBackup: d.runs.length, lastNudge: 0 };
   }
-  d.rep = d.rep || {};
-  d.runs = d.runs.filter(r => r && r.pref_id && Array.isArray(r.fitted) && Array.isArray(r.track));
+  if (d.version < 3) d = { ...d, version: 3, earned: {} };            // v3：一度取った実績を残す
+  d.rep = d.rep || {}; d.earned = d.earned || {};
+  // 実際に走った道（track）は、アカウントの写しから戻した記録には入っていない
+  d.runs = d.runs.filter(r => r && r.pref_id && Array.isArray(r.fitted) && (r.track == null || Array.isArray(r.track)));
   d.runs.forEach(r => { if (!r.id) r.id = 'r' + Math.random().toString(36).slice(2, 10); });
   return d;
 }
-function save() { try { localStorage.setItem(DATA_KEY, JSON.stringify(data)); return true; } catch (e) { return false; } }
+function save() { let ok = true; try { localStorage.setItem(DATA_KEY, JSON.stringify(data)); } catch (e) { ok = false; } if (typeof Team !== 'undefined') Team.personalChanged(); return ok; }
 function load() {
   try {
     const s = localStorage.getItem(DATA_KEY); if (s) return migrate(JSON.parse(s));
@@ -46,8 +49,9 @@ function load() {
   } catch (e) {}
   return migrate({ version: DATA_VERSION, runs: [] });
 }
-function loadSeen() { try { const s = localStorage.getItem(SEEN); return s ? new Set(JSON.parse(s)) : null; } catch (e) { return null; } }
-function saveSeen(set) { try { localStorage.setItem(SEEN, JSON.stringify([...set])); } catch (e) {} }
+const seenKey = () => view ? SEEN + '.team.' + view.team.id : SEEN;
+function loadSeen() { try { const s = localStorage.getItem(seenKey()); return s ? new Set(JSON.parse(s)) : null; } catch (e) { return null; } }
+function saveSeen(set) { try { localStorage.setItem(seenKey(), JSON.stringify([...set])); } catch (e) {} }
 
 // 実際に走った場所の県（軌跡のスタート地点）
 function inRing(x, y, r) { let c = false; for (let i = 0, j = r.length - 1; i < r.length; j = i++) { const [xi, yi] = r[i], [xj, yj] = r[j]; if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) c = !c; } return c; }
@@ -55,12 +59,16 @@ function realPref(pt) { for (const p of prefs) { if (p.inset) continue; for (con
 
 const sorted = list => [...list].sort((a, b) => Ach.startOf(b) - Ach.startOf(a));   // 新しい順
 function index() {
-  byPref = new Map();
-  for (const r of runs()) if (r.real_pref === undefined) r.real_pref = realPref(r.track[0]);
-  for (const r of sorted(runs())) if (!byPref.has(r.pref_id)) byPref.set(r.pref_id, r);   // 代表：指定がなければいちばん新しい記録
-  for (const [pid, rid] of Object.entries(data.rep)) { const r = runs().find(x => x.id === rid && x.pref_id === +pid); if (r) byPref.set(+pid, r); }
+  const c = cur(); byPref = new Map();
+  for (const r of c.runs) if (r.real_pref === undefined) r.real_pref = r.track && r.track[0] ? realPref(r.track[0]) : null;
+  for (const r of sorted(c.runs)) if (!byPref.has(r.pref_id)) byPref.set(r.pref_id, r);   // 代表：指定がなければいちばん新しい記録
+  for (const [pid, rid] of Object.entries(c.rep)) { const r = c.runs.find(x => x.id === rid && x.pref_id === +pid); if (r) byPref.set(+pid, r); }
   reps = [...byPref.values()];
-  unlocked = Ach.evaluate(runs(), prefs);
+  // 実績は一度取ったら消さない。今の記録で新しく条件を満たしたものを足していく
+  c.earned = c.earned || {}; const added = [];
+  for (const [id, d] of Ach.evaluate(c.runs, prefs)) if (!c.earned[id]) { c.earned[id] = d; added.push(id); }
+  unlocked = new Map(Object.entries(c.earned));
+  if (added.length) { if (view) Team.earned(view, added); else save(); }
 }
 
 // ---------- 地図 ----------
@@ -149,27 +157,36 @@ function runCard(r, pr, isRep) {
   const sub = h('p', { className: 'sub' }, `${r.date}　${r.title}`); if (isRep) sub.append(h('span', { className: 'rep' }, '代表'));
   a.append(sub);
   const m = h('div', { className: 'minis' });
-  m.append(fig(miniSvg(pr.polys.flat(), r.fitted, 10, 0), '県の形にはめた軌跡'), fig(miniSvg([], r.track, 14, 1), '実際に走った道'));
+  m.append(fig(miniSvg(pr.polys.flat(), r.fitted, 10, 0), '県の形にはめた軌跡'));
+  if (r.track) m.append(fig(miniSvg([], r.track, 14, 1), '実際に走った道'));
+  else if (!view) m.append(h('p', { className: 'note' }, '実際に走った道は、この端末にはありません（アカウントの写しには入れていないため）。バックアップファイルから戻すと表示されます。'));
   a.append(m);
+  if (view) a.append(Team.byline(view, r));
   const dl = h('dl', { className: 'stats' });
   for (const [k, v] of stats(r)) { const w = h('div'); w.append(h('dt', {}, k), h('dd', {}, v)); dl.append(w); }
   a.append(dl);
   if (r.rank && r.rank.length) { a.append(h('p', { className: 'fitnote', style: 'margin-bottom:0' }, 'この絵の県判定')); a.append(ranksList(r.rank)); }
   a.append(h('p', { className: 'fitnote' }, `実際の約${Math.round(r.fit.scale)}倍に拡大し、${Math.abs(r.fit.rotation_deg).toFixed(1)}°${r.fit.rotation_deg >= 0 ? '左' : '右'}に回して重ねています。海岸線とのずれは平均${(+r.fit.error_km).toFixed(1)} km。`));
-  const row = h('div', { className: 'row' });
-  if (!isRep) { const b = h('button', { type: 'button' }, 'この記録を代表にする'); b.addEventListener('click', () => { data.rep[pr.id] = r.id; save(); index(); refresh(); select(pr.id); toast('代表を切り替えました'); }); row.append(b); }
+  const row = h('div', { className: 'row' }), can = view ? Team.can(view, r) : { edit: true };
+  if (!isRep) { const b = h('button', { type: 'button' }, 'この記録を代表にする'); b.addEventListener('click', () => view ? Team.setRep(view, pr.id, r.id) : (data.rep[pr.id] = r.id, save(), index(), refresh(), select(pr.id), toast('代表を切り替えました'))); row.append(b); }
   const img = h('button', { type: 'button', className: isRep ? '' : 'sub' }, '記念画像を保存');
   img.addEventListener('click', () => saveImage(pieceCard(r, pr), `ランパズル_${pr.name}_${r.date}.png`));
-  const mv = h('button', { type: 'button', className: 'sub' }, '別の県に付け替える'); mv.addEventListener('click', () => moveRun(r));
-  const del = h('button', { type: 'button', className: 'sub' }, 'この記録を消す'); del.addEventListener('click', () => removeRun(r));
-  row.append(img, mv, del); a.append(row);
+  row.append(img);
+  if (can.copy) { const b = h('button', { type: 'button', className: 'sub' }, '自分の地図にも入れる'); b.addEventListener('click', () => Team.copyToPersonal(r)); row.append(b); }
+  if (can.edit) {
+    const mv = h('button', { type: 'button', className: 'sub' }, '別の県に付け替える'); mv.addEventListener('click', () => moveRun(r));
+    const del = h('button', { type: 'button', className: 'sub' }, 'この記録を消す'); del.addEventListener('click', () => view ? Team.removeRun(view, r) : removeRun(r));
+    row.append(mv, del);
+  }
+  a.append(row);
+  if (view && isRep) a.append(Team.repLog(view, pr.id));
   return a;
 }
 
 // 消す（数秒だけ元に戻せる）
 function removeRun(r) {
   const before = JSON.stringify(data), pid = r.pref_id;
-  data.runs = runs().filter(x => x.id !== r.id);
+  data.runs = data.runs.filter(x => x.id !== r.id);
   if (data.rep[pid] === r.id) delete data.rep[pid];
   save(); index(); refresh(); select(pid);
   toast(`${r.pref}の記録（${r.date}）を消しました`, ['元に戻す', () => { data = JSON.parse(before); save(); index(); refresh(); select(pid, r.id); toast('元に戻しました'); }], 7000);
@@ -186,10 +203,13 @@ async function moveRun(r) {
   const to = prefOf(+s.value); if (!to || to.id === r.pref_id) return;
   toast(to.name + 'の形に合わせています…', null, 60000);
   let f;
-  try { f = await work({ cmd: 'fit', points: r.track, pref: to }); } catch (e) { toast('付け替えに失敗しました'); return; }
+  // 実際に走った道がない記録（チームの記録や、写しから戻した記録）は、はめた形からはめ直す。形は拡大・回転・移動しかしていないので同じ形になる
+  try { f = await work({ cmd: 'fit', points: r.track || r.fitted, pref: to }); } catch (e) { toast('付け替えに失敗しました'); return; }
   const from = r.pref_id;
-  Object.assign(r, { pref_id: to.id, pref: to.name, fitted: f.fitted, score: +f.score.toFixed(4), fit: { scale: +f.scale.toFixed(1), rotation_deg: +f.rotation_deg.toFixed(1), error_km: +f.error_km.toFixed(1) } });
-  if (r.title === prefOf(from).name + '一周') r.title = to.name + '一周';
+  const upd = { pref_id: to.id, pref: to.name, fitted: r.track ? f.fitted : thin(f.fitted, 800), score: +f.score.toFixed(4), fit: { scale: +(r.track ? f.scale : f.scale * r.fit.scale).toFixed(1), rotation_deg: +(r.track ? f.rotation_deg : f.rotation_deg + r.fit.rotation_deg).toFixed(1), error_km: +f.error_km.toFixed(1) } };
+  if (r.title === prefOf(from).name + '一周') upd.title = to.name + '一周';
+  if (view) { await Team.moveRun(view, r, upd); return; }
+  Object.assign(r, upd);
   if (data.rep[from] === r.id) delete data.rep[from];
   data.rep[to.id] = r.id;
   save(); index(); refresh(); select(to.id); toast(to.name + 'に付け替えました');
@@ -213,7 +233,7 @@ function drawChips() {
 
 function drawAch() {
   const n = unlocked.size, N = Ach.DEFS.length;
-  $('achTitle').textContent = `実績　${n} / ${N}`;
+  $('achTitle').textContent = `${view ? 'チームの実績' : '実績'}　${n} / ${N}`;
   const sec = Ach.DEFS.filter(d => d.cat === 'secret'), secOn = sec.filter(d => unlocked.has(d.id)).length;
   $('achLead').textContent = `隠し実績は ${secOn} / ${sec.length}。条件は達成するまでひみつです。`;
   const root = $('achList'); root.textContent = '';
@@ -242,6 +262,8 @@ function drawHall() {
 
 function refresh() {
   document.body.classList.toggle('gold', unlocked.has('n47'));
+  document.body.classList.toggle('teamview', !!view);
+  if (typeof Team !== 'undefined') Team.drawBar();
   $('nDone').firstChild.textContent = byPref.size;
   $('nKm').firstChild.textContent = runs().reduce((s, r) => s + (+r.distance_km || 0), 0).toFixed(1);
   $('replay').disabled = byPref.size < 10; $('replayNote').hidden = byPref.size >= 10;
@@ -295,9 +317,9 @@ function dialog(kind, name, msg, list, extraBtns, extraEl, okLabel) {
 async function celebrate(ids, mode, rec) {
   const defs = ids.map(id => Ach.DEFS.find(d => d.id === id)).filter(Boolean).sort((a, b) => a.tier - b.tier);
   if (defs.length) {
-    if (mode === 'import' || mode === 'update') {
+    if (mode === 'import' || mode === 'update' || mode === 'team') {
       sakura(60, 2);
-      await dialog('実績', `${defs.length}個の実績を取得`, mode === 'update' ? 'アップデートで実績の条件が変わり、次の実績を達成しました。' : '読み込んだ記録で、次の実績を達成しています。', defs.map(d => d.name));
+      await dialog(mode === 'team' ? 'チームの実績' : '実績', `${defs.length}個の実績を取得`, { update: 'アップデートで実績の条件が変わり、次の実績を達成しました。', team: 'チームのメンバーの記録で、次の実績を達成しました。', import: '読み込んだ記録で、次の実績を達成しています。' }[mode], defs.map(d => d.name));
     } else {
       const finale = defs.find(d => d.id === 'n47');
       for (const d of defs.filter(x => x.id !== 'n47')) {
@@ -355,7 +377,7 @@ async function grandFinale(rec) {
 // バックアップの声かけ：前回から3本以上増えた、または30日たった
 async function nudgeBackup() {
   const now = Date.now(), DAY = 86400000;
-  if (!runs().length) return;
+  if (view || !data.runs.length) return;
   const due = data.sinceBackup >= 3 || (now - (data.lastBackup || 0) > 30 * DAY && now - (data.lastNudge || 0) > 30 * DAY);
   if (!due || now - (data.lastNudge || 0) < DAY) return;
   data.lastNudge = now; save();
@@ -390,14 +412,20 @@ function pieceCard(r, pr) {
   text(g, `${r.date}　${r.title}`, 76, 215, 34, 500, C.soft);
   g.fillStyle = '#ffffff'; g.beginPath(); if (g.roundRect) g.roundRect(60, 260, 960, 640, 28); else g.rect(60, 260, 960, 640); g.fill();
   const rings = pr.polys.flat();
-  const A = fitInto(rings.flat().concat(r.fitted), 90, 290, 450, 560);
-  poly(g, rings, A.P, '#eef6f8', C.edge, 2); line(g, r.fitted, A.P, acc, 5);
-  const B = fitInto(r.track, 580, 290, 410, 520);
-  line(g, r.track, B.P, acc, 5);
-  g.fillStyle = C.ink; g.fillRect(600, 850, B.S / 111.32, 5); text(g, '1 km', 600, 838, 24, 700, C.ink);
-  text(g, '県の形にはめた軌跡', 90, 885, 24, 500, C.soft); text(g, '実際に走った道', 1000, 885, 24, 500, C.soft, 'right');
+  if (r.track) {
+    const A = fitInto(rings.flat().concat(r.fitted), 90, 290, 450, 560);
+    poly(g, rings, A.P, '#eef6f8', C.edge, 2); line(g, r.fitted, A.P, acc, 5);
+    const B = fitInto(r.track, 580, 290, 410, 520);
+    line(g, r.track, B.P, acc, 5);
+    g.fillStyle = C.ink; g.fillRect(600, 850, B.S / 111.32, 5); text(g, '1 km', 600, 838, 24, 700, C.ink);
+    text(g, '県の形にはめた軌跡', 90, 885, 24, 500, C.soft); text(g, '実際に走った道', 1000, 885, 24, 500, C.soft, 'right');
+  } else {
+    const A = fitInto(rings.flat().concat(r.fitted), 120, 290, 840, 560);
+    poly(g, rings, A.P, '#eef6f8', C.edge, 2); line(g, r.fitted, A.P, acc, 5);
+    text(g, view ? `描いた人：${Team.names(view, r)}` : '県の形にはめた軌跡', 540, 885, 26, 500, C.soft, 'center');
+  }
   stats(r).forEach(([k, v], i) => { const x = 72 + (i % 2) * 480, y = 990 + Math.floor(i / 2) * 140; text(g, k, x, y, 28, 500, C.soft); text(g, v, x, y + 62, 56, 700, C.ink); });
-  text(g, `都道府県ランパズル　${byPref.size} / 47`, 1008, 1300, 28, 700, acc, 'right');
+  text(g, `都道府県ランパズル${view ? '　' + view.team.name : ''}　${byPref.size} / 47`, 1008, 1300, 28, 700, acc, 'right');
   return c;
 }
 
@@ -405,7 +433,7 @@ function progressImage() {
   const [c, g] = canvas(1080, 1350), acc = document.body.classList.contains('gold') ? C.gold : C.done;
   g.fillStyle = C.bg; g.fillRect(0, 0, 1080, 1350);
   text(g, '都道府県ランパズル', 72, 120, 64, 900, C.ink);
-  text(g, `${ymd(Date.now())} 時点`, 76, 172, 30, 500, C.soft);
+  text(g, `${view ? view.team.name + '　' : ''}${ymd(Date.now())} 時点`, 76, 172, 30, 500, C.soft);
   const P = japanFrame(40, 200, 1000, 860);
   for (const p of prefs) poly(g, p.polys.flat(), P, byPref.has(p.id) ? acc : '#ffffff', byPref.has(p.id) ? '#b8341a' : C.edge, 1.2);
   for (const r of reps) line(g, r.fitted, P, '#ffffff', 1.6);
@@ -423,7 +451,7 @@ function certificate() {
   g.fillStyle = grd; g.fillRect(0, 0, 1080, 1350);
   g.strokeStyle = '#c48a00'; g.lineWidth = 6; g.strokeRect(30, 30, 1020, 1290);
   text(g, '全47都道府県 走破', 540, 140, 84, 900, '#3a2a00', 'center');
-  text(g, '都道府県ランパズル 走破証明書', 540, 196, 30, 700, '#8a6500', 'center');
+  text(g, view ? `都道府県ランパズル 走破証明書　${view.team.name}` : '都道府県ランパズル 走破証明書', 540, 196, 30, 700, '#8a6500', 'center');
   const P = japanFrame(50, 230, 980, 560);
   for (const p of prefs) poly(g, p.polys.flat(), P, C.gold, '#a87800', 1.2);
   for (const r of reps) line(g, r.fitted, P, '#ffffff', 1.6);
@@ -486,10 +514,10 @@ let parsed = null, fitRes = null, fitFor = null, fileName = '', job = 0, autoTit
 const msg = (t, err) => { $('addMsg').textContent = t; $('addMsg').className = 'msg' + (err ? ' err' : ''); };
 const prog = (i, n, label) => { $('progRow').hidden = false; $('prog').style.width = (100 * i / n) + '%'; $('progTxt').textContent = label; };
 function resetAdd() { parsed = fitRes = fitFor = lastRank = null; $('title').value = autoTitle = ''; $('file').value = ''; $('pick').hidden = true; $('progRow').hidden = true; $('prev').textContent = ''; $('ranks').textContent = ''; $('notime').hidden = true; $('weak').hidden = true; $('save').disabled = true; $('save').textContent = 'ピースをはめる'; msg(''); }
-const panels = ['add', 'draft', 'menu'];
+const panels = ['add', 'draft', 'menu', 'team'];
 function openPanel(id) { panels.forEach(p => $(p).hidden = p !== id); $('openMenu').setAttribute('aria-expanded', String(id === 'menu')); if (id) $(id).scrollIntoView({ behavior: 'smooth', block: 'start' }); }
 
-$('openAdd').addEventListener('click', () => { resetAdd(); openPanel('add'); });
+$('openAdd').addEventListener('click', () => { resetAdd(); if (typeof Team !== 'undefined') Team.addOptions(); openPanel('add'); });
 $('cancel').addEventListener('click', () => { job++; resetAdd(); openPanel(null); });
 
 $('file').addEventListener('change', async () => {
@@ -557,6 +585,7 @@ $('save').addEventListener('click', async () => {
     extent_km: +Math.max((Math.max(...xs) - Math.min(...xs)) * 111.32 * Math.cos(lat * Math.PI / 180), (Math.max(...ys) - Math.min(...ys)) * 110.574).toFixed(2),
     fitted: fitRes.fitted, track: tr, added: new Date().toISOString(),
   };
+  if (view) { await Team.addRun(view, rec); resetAdd(); openPanel(null); return; }
   data.runs.push(rec); data.rep[rec.pref_id] = rec.id; data.sinceBackup = (data.sinceBackup || 0) + 1;
   const ok = save(); index(); refresh();
   resetAdd(); openPanel(null); select(rec.pref_id);
@@ -605,24 +634,31 @@ async function draftFit(id) {
 }
 
 // ---------- バックアップ ----------
+// 別のデータ（バックアップやアカウントの写し）を個人の記録に混ぜる。同じ記録は上書き。ただし実際に走った道は消さない
+function mergeInto(inc) {
+  const m = new Map(data.runs.map(r => [r.id, r]));
+  for (const r of inc.runs) { const old = m.get(r.id); m.set(r.id, old && old.track && !r.track ? { ...r, track: old.track } : r); }
+  data.runs = [...m.values()]; data.rep = { ...data.rep, ...(inc.rep || {}) };
+  for (const [id, d] of Object.entries(inc.earned || {})) if (!data.earned[id] || d < data.earned[id]) data.earned[id] = d;
+}
 function exportBackup() {
-  const blob = new Blob([JSON.stringify({ app: 'prefpuzzle', version: DATA_VERSION, exported: new Date().toISOString(), runs: runs(), rep: data.rep })], { type: 'application/json' });
+  const blob = new Blob([JSON.stringify({ app: 'prefpuzzle', version: DATA_VERSION, exported: new Date().toISOString(), runs: data.runs, rep: data.rep, earned: data.earned })], { type: 'application/json' });
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
   a.download = `ランパズル_バックアップ_${ymd(Date.now())}.json`; document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   data.lastBackup = Date.now(); data.sinceBackup = 0; save();
-  $('bkMsg').textContent = `${runs().length}件の記録を書き出しました。`;
+  $('bkMsg').textContent = `${data.runs.length}件の記録を書き出しました。`;
 }
 $('exp').addEventListener('click', exportBackup);
 $('imp').addEventListener('change', async () => {
   const f = $('imp').files[0]; if (!f) return;
   try {
     const inc = migrate(JSON.parse(await f.text()));
-    const m = new Map(runs().map(r => [r.id, r])); inc.runs.forEach(r => m.set(r.id, r));   // 同じ記録は上書き、新しい記録は足す
-    data.runs = [...m.values()]; data.rep = { ...data.rep, ...inc.rep };
+    mergeInto(inc);
     data.lastBackup = Date.now(); data.sinceBackup = 0;
     save(); index(); refresh();
     $('bkMsg').textContent = `${inc.runs.length}件の記録を読み込みました。`;
+    if (view) Team.close();
     const last = sorted(runs())[0]; if (last) select(last.pref_id);
     await celebrate(newlyUnlocked(), 'import');
   } catch (e) { $('bkMsg').textContent = 'このファイルはバックアップとして読めませんでした。'; }
@@ -652,7 +688,7 @@ function showInstall(force) {
   else if (deferredPrompt) { const go = h('button', { type: 'button', className: 'go' }, 'ホーム画面に追加する'); go.addEventListener('click', async () => { deferredPrompt.prompt(); try { await deferredPrompt.userChoice; } catch (e) {} deferredPrompt = null; $('install').hidden = true; }); b.append(go); }
   else if (android) b.append(h('p', {}, 'Chromeの右上の「︙」メニューから「ホーム画面に追加」（または「アプリをインストール」）を選んでください。'));
   else b.append(h('p', {}, 'スマホで使うのがおすすめです。このページをスマホで開いて、ブラウザのメニューから「ホーム画面に追加」を選んでください。'));
-  b.append(h('p', { className: 'warn' }, runs().length
+  b.append(h('p', { className: 'warn' }, data.runs.length
     ? 'ブラウザで記録した分は、ホーム画面のアプリには引き継がれません。下の「バックアップを書き出す」で保存してから、アプリ側の「バックアップから戻す」で読み込んでください。'
     : 'ホーム画面から開くと、記録が消えにくくなります。記録はブラウザとホーム画面のアプリで別々に保存されるので、使うのはどちらか一方にしてください。'));
   $('install').hidden = false;
@@ -670,7 +706,7 @@ $('instClose').addEventListener('click', () => { $('install').hidden = true; try
   const last = sorted(reps)[0]; if (last) select(last.pref_id);
   showInstall();
   if (!first) { const fresh = newlyUnlocked(); if (fresh.length) await celebrate(fresh, 'update'); }
+  if (typeof Team !== 'undefined') Team.start();
 })();
 
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
-}
