@@ -182,6 +182,7 @@ const Team = (() => {
 
   // ---------- チームを開く・閉じる ----------
   async function open(id) {
+    if (view && view.tutorial) Tut.end();
     const t = teams.find(x => x.id === id), c = cacheGet(id);
     if (!t && !c) return;
     view = build(t || c.team, c || { members: [], runs: [], reps: [], ach: [], log: [] });
@@ -223,6 +224,7 @@ const Team = (() => {
   function drawBar() {
     const bar = $('viewBar'); if (!bar) return;
     bar.textContent = ''; bar.hidden = !view;
+    if (view && view.tutorial) { Chat.show(false); $('openAdd').textContent = '＋ 記録を追加'; Tut.drawBar(); return; }
     $('openAdd').textContent = view ? '＋ チームに記録を追加' : '＋ 記録を追加';
     Chat.show(!!view);
     if (!view) return;

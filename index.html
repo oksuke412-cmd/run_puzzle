@@ -156,7 +156,13 @@ ul.plain{list-style:none;padding:0;margin:0;text-align:left}
 ul.plain li{margin:0 0 10px}
 ul.plain b{display:block}
 ul.plain span{font-size:14px}
-body.teamview #backup{display:none}
+body.teamview #backup,body.tutview #backup{display:none}
+#tut{border:2px solid var(--done)}
+#tut h2{font-size:clamp(22px,5vw,30px);margin-bottom:8px}
+#tut p{margin:0 0 10px}
+#tut .tutstep{font-size:13px;font-weight:700;color:var(--done);margin:0 0 6px}
+#tut .howto{margin:4px 0 8px;padding-left:1.4em}
+#tut .howto li{margin:0 0 6px}
 .ranks{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0;padding:0;list-style:none}
 .ranks li{background:var(--sea);border-radius:16px;padding:4px 12px;font-size:14px}
 .ranks li:first-child{background:var(--done);color:#fff;font-weight:700}
@@ -168,9 +174,11 @@ body.teamview #backup{display:none}
    <button class="x" id="instClose" type="button">閉じる</button>
   </div>
 
+  <div id="tut" class="panel" hidden></div>
   <div id="menu" class="panel" hidden>
    <h2>メニュー</h2>
    <div class="items">
+    <button id="mTut" type="button">チュートリアル<span>開発者の記録を1本はめて、遊び方を体験する</span></button>
     <button id="mDraft" type="button">下書きチェック<span>走る前のコースが何県に見えるか試す</span></button>
     <button id="mProgress" type="button">途中経過の画像を保存<span>今の日本地図の埋まり具合を1枚に</span></button>
     <button id="mBackup" type="button">バックアップ<span>記録の書き出しと読み込み</span></button>
@@ -384,5 +392,6 @@ footer p{margin:0 0 6px;max-width:70ch}
 <script src="achievements.js"></script>
 <script src="app.js"></script>
 <script src="team.js"></script>
+<script src="tutorial.js"></script>
 </body>
 </html>

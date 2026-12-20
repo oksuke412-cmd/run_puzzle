@@ -2,7 +2,7 @@
 const NS = 'http://www.w3.org/2000/svg';
 const DATA_KEY = 'prefpuzzle.data', OLD_KEY = 'prefpuzzle.runs.v1', SEEN = 'prefpuzzle.seen.v1', INST = 'prefpuzzle.install.closed';
 const DATA_VERSION = 3;
-const APP_VERSION = '2026-12-20d';   // 報告メールに入れる版
+const APP_VERSION = '2026-12-20e';   // 報告メールに入れる版
 const $ = id => document.getElementById(id);
 const REG = Ach.REG;
 const FONT = '"Zen Kaku Gothic New","Hiragino Sans","Yu Gothic",sans-serif';
@@ -69,7 +69,7 @@ function index() {
   c.earned = c.earned || {}; const added = [];
   for (const [id, d] of Ach.evaluate(c.runs, prefs)) if (!c.earned[id]) { c.earned[id] = d; added.push(id); }
   unlocked = new Map(Object.entries(c.earned));
-  if (added.length) { if (view) Team.earned(view, added); else save(); }
+  if (added.length) { if (view) { if (!view.tutorial) Team.earned(view, added); } else save(); }
 }
 
 // ---------- 地図 ----------
@@ -162,7 +162,8 @@ function runCard(r, pr, isRep) {
   if (r.track) m.append(fig(miniSvg([], r.track, 14, 1), '実際に走った道'));
   else if (!view) m.append(h('p', { className: 'note' }, '実際に走った道は、この端末にはありません（アカウントの写しには入れていないため）。バックアップファイルから戻すと表示されます。'));
   a.append(m);
-  if (view) a.append(Team.byline(view, r));
+  if (view && view.tutorial) { const p = h('p', { className: 'byline' }); p.append(h('b', {}, '描いた人　'), r.author_name); a.append(p); }
+  else if (view) a.append(Team.byline(view, r));
   else if ((r.with_names || []).length) { const p = h('p', { className: 'byline' }); p.append(h('b', {}, '一緒に走った人　'), r.with_names.join('、')); a.append(p); }
   const dupOf = runs().find(x => x !== r && Ach.sameRun(x, r) && (x.added || x._at || '') < (r.added || r._at || ''));
   if (dupOf) a.append(h('p', { className: 'note' }, `${dupOf.pref}の${dupOf.date}の記録と同じ走りなので、合計距離には1回分だけ数えています。`));
@@ -171,6 +172,7 @@ function runCard(r, pr, isRep) {
   a.append(dl);
   if (r.rank && r.rank.length) { a.append(h('p', { className: 'fitnote', style: 'margin-bottom:0' }, 'この絵の県判定')); a.append(ranksList(r.rank)); }
   a.append(h('p', { className: 'fitnote' }, `実際の約${Math.round(r.fit.scale)}倍に拡大し、${Math.abs(r.fit.rotation_deg).toFixed(1)}°${r.fit.rotation_deg >= 0 ? '左' : '右'}に回して重ねています。海岸線とのずれは平均${(+r.fit.error_km).toFixed(1)} km。`));
+  if (view && view.tutorial) return a;   // 体験中は操作ボタンを出さない
   const row = h('div', { className: 'row' }), can = view ? Team.can(view, r) : { edit: true };
   if (!isRep) { const b = h('button', { type: 'button' }, 'この記録を代表にする'); b.addEventListener('click', () => view ? Team.setRep(view, pr.id, r.id) : (data.rep[pr.id] = r.id, save(), index(), refresh(), select(pr.id), toast('代表を切り替えました'))); row.append(b); }
   const img = h('button', { type: 'button', className: isRep ? '' : 'sub' }, '記念画像を保存');
@@ -259,7 +261,7 @@ function drawChips() {
 
 function drawAch() {
   const n = unlocked.size, N = Ach.DEFS.length;
-  $('achTitle').textContent = `${view ? 'チームの実績' : '実績'}　${n} / ${N}`;
+  $('achTitle').textContent = `${view ? (view.tutorial ? '体験の実績' : 'チームの実績') : '実績'}　${n} / ${N}`;
   const sec = Ach.DEFS.filter(d => d.cat === 'secret'), secOn = sec.filter(d => unlocked.has(d.id)).length;
   $('achLead').textContent = `隠し実績は ${secOn} / ${sec.length}。条件は達成するまでひみつです。`;
   const root = $('achList'); root.textContent = '';
@@ -288,7 +290,8 @@ function drawHall() {
 
 function refresh() {
   document.body.classList.toggle('gold', unlocked.has('n47'));
-  document.body.classList.toggle('teamview', !!view);
+  document.body.classList.toggle('teamview', !!view && !view.tutorial);
+  document.body.classList.toggle('tutview', !!view && !!view.tutorial);
   if (typeof Team !== 'undefined') Team.drawBar();
   $('nDone').firstChild.textContent = byPref.size;
   $('nKm').firstChild.textContent = Ach.total(runs()).toFixed(1);
@@ -761,6 +764,7 @@ $('instClose').addEventListener('click', () => { $('install').hidden = true; });
   if (!first) { const fresh = newlyUnlocked(); if (fresh.length) await celebrate(fresh, 'update'); }
   loadNews();
   if (typeof Team !== 'undefined') Team.start();
+  if (typeof Tut !== 'undefined') Tut.boot();
 })();
 
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
