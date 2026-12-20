@@ -360,6 +360,12 @@ footer p{margin:0 0 6px;max-width:70ch}
 #cel h2{font-size:clamp(28px,6vw,40px);margin:8px 0 10px}
 #cel p{margin:0 0 16px}
 #cel ul{text-align:left;margin:0 0 16px;padding-left:1.2em;columns:2;column-gap:20px;font-size:15px}
+#cel .news,#cel .news ul,#cel ul.plain{columns:auto;text-align:left}
+#cel .news ul{margin:6px 0 0;padding-left:1.2em;font-size:15px;line-height:1.6}
+#cel .news ul li{margin:0 0 6px}
+#cel .news>li{border-top:1px solid var(--hover);padding-top:10px}
+#cel .news>li:first-child{border-top:0;padding-top:0}
+#cel .news b{font-size:17px;margin:2px 0}
 #cel .row{justify-content:center}
 #cel select{text-align:left}
 #toast{position:fixed;left:50%;bottom:max(24px,env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:var(--ink);color:var(--sea);padding:8px 10px 8px 18px;border-radius:24px;z-index:25;font-weight:700;display:flex;align-items:center;gap:10px;max-width:calc(100vw - 32px)}

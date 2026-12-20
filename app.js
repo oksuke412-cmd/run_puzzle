@@ -652,7 +652,7 @@ $('mNews').addEventListener('click', () => {
   if (!news.length) ul.append(h('li', {}, 'お知らせはまだありません。'));
   for (const n of news.slice(0, 20)) { const li = h('li'); li.append(h('small', {}, n.date), h('b', {}, n.title)); const pl = h('ul'); (n.points || []).forEach(p => pl.append(h('li', {}, p))); li.append(pl); ul.append(li); }
   if (news.length) { try { localStorage.setItem(NEWS, news[0].id); } catch (e) {} markNews(); }
-  dialog('お知らせ', 'お知らせ', '', null, [], ul);
+  dialog('お知らせ', 'アップデートの内容', '', null, [], ul);
 });
 
 // ---------- バックアップ ----------
