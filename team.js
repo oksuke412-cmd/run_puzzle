@@ -248,11 +248,11 @@ const Team = (() => {
     const p = h('p', { className: 'byline' });
     const who = r.author ? memberName(v, r.author) : null;
     p.append(h('b', {}, '描いた人　'), who || (r.author_name ? r.author_name + '（元メンバー）' : '不明'));
-    const w = (r.with_users || []).map(u => memberName(v, u)).filter(Boolean);
+    const w = [...(r.with_users || []).map(u => memberName(v, u)).filter(Boolean), ...(r.with_names || [])];
     if (w.length) p.append(h('br'), h('b', {}, '一緒に走った人　'), w.join('、'));
     return p;
   }
-  function names(v, r) { return [r.author ? memberName(v, r.author) || r.author_name : r.author_name, ...(r.with_users || []).map(u => memberName(v, u)).filter(Boolean)].filter(Boolean).join('・'); }
+  function names(v, r) { return [r.author ? memberName(v, r.author) || r.author_name : r.author_name, ...(r.with_users || []).map(u => memberName(v, u)).filter(Boolean), ...(r.with_names || [])].filter(Boolean).join('・'); }
   function can(v, r) {
     const mine = !!me && r.author === me.id;
     return { edit: !!me && (mine || isOwner(v)), copy: !!me && (mine || (r.with_users || []).includes(me.id)) && !data.runs.some(x => x.id === r.id) };
@@ -284,6 +284,13 @@ const Team = (() => {
     index(); refresh(); select(r.pref_id); toast('消しました');
     reload(v.team.id, true);
   }
+  async function editWith(v, r, ids, names) {
+    if (!needOnline()) return;
+    const rec = strip({ ...r, with_names: names });
+    try { await q(sb.from('team_runs').update({ with_users: ids, rec }).eq('id', r.id)); } catch (e) { errToast(e); return; }
+    r.with_users = ids; r.with_names = names; select(r.pref_id, r.id); toast('保存しました');
+    reload(v.team.id, true);
+  }
   async function moveRun(v, r, upd) {
     if (!needOnline()) return;
     const rec = strip({ ...r, ...upd });
@@ -305,6 +312,7 @@ const Team = (() => {
   function addOptions() {
     const box = $('teamOpts'); if (!box) return;
     box.textContent = ''; box.hidden = !view;
+    $('withLabel').textContent = view ? 'チーム外で一緒に走った人（いれば。読点で区切る）' : '一緒に走った人（いれば。読点で区切る）';
     if (!view) return;
     box.append(h('p', { className: 'msg', style: 'margin:0 0 6px' }, `チーム「${view.team.name}」の地図に入れます。チームに送るのは県の形にはめた軌跡と記録の数字だけで、実際に走った道は送りません。`));
     const others = view.members.filter(m => !m.left_at && (!me || m.user_id !== me.id));
@@ -694,5 +702,5 @@ const Team = (() => {
     }
   }
 
-  return { start, drawBar, addOptions, addRun, earned, byline, names, can, repLog, setRep, removeRun, moveRun, copyToPersonal, personalChanged, close, render };
+  return { editWith, start, drawBar, addOptions, addRun, earned, byline, names, can, repLog, setRep, removeRun, moveRun, copyToPersonal, personalChanged, close, render };
 })();

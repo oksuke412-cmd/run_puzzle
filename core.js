@@ -153,10 +153,11 @@
     while (stack.length) {
       const [a, b] = stack.pop();
       const [ax, ay] = ptsXY[a], [bx, by] = ptsXY[b];
-      const dx = bx - ax, dy = by - ay, L = Math.hypot(dx, dy) || 1e-9;
+      const dx = bx - ax, dy = by - ay, L = Math.hypot(dx, dy);
       let md = -1, mi = -1;
       for (let i = a + 1; i < b; i++) {
-        const d = Math.abs(dy * (ptsXY[i][0] - ax) - dx * (ptsXY[i][1] - ay)) / L;
+        // 始点と終点が同じ場所（スタートに戻ってくる周回コース）のときは、始点からの距離で比べる
+        const d = L < 1e-6 ? Math.hypot(ptsXY[i][0] - ax, ptsXY[i][1] - ay) : Math.abs(dy * (ptsXY[i][0] - ax) - dx * (ptsXY[i][1] - ay)) / L;
         if (d > md) { md = d; mi = i; }
       }
       if (md > tol) { keep[mi] = 1; stack.push([a, mi], [mi, b]); }

@@ -18,7 +18,15 @@
   const firsts = rs => { const m = new Map(); for (const r of [...rs].sort((a, b) => startOf(a) - startOf(b))) if (!m.has(r.pref_id)) m.set(r.pref_id, r); return [...m.values()]; };
   const SNOWY = [1, 2, 3, 5, 6, 7, 15, 16, 17, 18, 20];
   const all = (rs, ids) => ids.every(id => has(rs, id));
-  const total = rs => rs.reduce((s, r) => s + (+r.distance_km || 0), 0);
+  // 同じ走りを2回入れても1回と数える：スタートが1分以内で距離の差が1%以内（時刻がない記録は、同じ日で距離の差が1%以内）
+  const sameRun = (a, b) => {
+    const da = +a.distance_km, db = +b.distance_km;
+    if (!da || !db || Math.abs(da - db) > 0.01 * Math.max(da, db)) return false;
+    if (a.start && b.start) return Math.abs(Date.parse(a.start) - Date.parse(b.start)) < 60000;
+    return !a.start && !b.start && a.date === b.date;
+  };
+  const uniq = rs => { const out = []; for (const r of rs) if (!out.some(o => sameRun(o, r))) out.push(r); return out; };
+  const total = rs => uniq(rs).reduce((s, r) => s + (+r.distance_km || 0), 0);
 
   function connected(rs, prefs, from, to) {        // 埋めた県だけを通って from → to に行けるか
     const done = new Set(rs.map(r => r.pref_id));
@@ -102,6 +110,6 @@
     ];
   }
 
-  const api = { REG, DEFS, evaluate, hall, startOf, firsts };
+  const api = { REG, DEFS, evaluate, hall, startOf, firsts, sameRun, uniq, total };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Ach = api;
 })(typeof self !== 'undefined' ? self : this);

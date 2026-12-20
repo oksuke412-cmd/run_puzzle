@@ -2,7 +2,7 @@
 const NS = 'http://www.w3.org/2000/svg';
 const DATA_KEY = 'prefpuzzle.data', OLD_KEY = 'prefpuzzle.runs.v1', SEEN = 'prefpuzzle.seen.v1', INST = 'prefpuzzle.install.closed';
 const DATA_VERSION = 3;
-const APP_VERSION = '2026-12-20b';   // 報告メールに入れる版
+const APP_VERSION = '2026-12-20c';   // 報告メールに入れる版
 const $ = id => document.getElementById(id);
 const REG = Ach.REG;
 const FONT = '"Zen Kaku Gothic New","Hiragino Sans","Yu Gothic",sans-serif';
@@ -163,6 +163,9 @@ function runCard(r, pr, isRep) {
   else if (!view) m.append(h('p', { className: 'note' }, '実際に走った道は、この端末にはありません（アカウントの写しには入れていないため）。バックアップファイルから戻すと表示されます。'));
   a.append(m);
   if (view) a.append(Team.byline(view, r));
+  else if ((r.with_names || []).length) { const p = h('p', { className: 'byline' }); p.append(h('b', {}, '一緒に走った人　'), r.with_names.join('、')); a.append(p); }
+  const dupOf = runs().find(x => x !== r && Ach.sameRun(x, r) && (x.added || x._at || '') < (r.added || r._at || ''));
+  if (dupOf) a.append(h('p', { className: 'note' }, `${dupOf.pref}の${dupOf.date}の記録と同じ走りなので、合計距離には1回分だけ数えています。`));
   const dl = h('dl', { className: 'stats' });
   for (const [k, v] of stats(r)) { const w = h('div'); w.append(h('dt', {}, k), h('dd', {}, v)); dl.append(w); }
   a.append(dl);
@@ -174,6 +177,7 @@ function runCard(r, pr, isRep) {
   img.addEventListener('click', () => saveImage(pieceCard(r, pr), `ランパズル_${pr.name}_${r.date}.png`));
   row.append(img);
   if (can.copy) { const b = h('button', { type: 'button', className: 'sub' }, '自分の地図にも入れる'); b.addEventListener('click', () => Team.copyToPersonal(r)); row.append(b); }
+  if (can.edit) { const w = h('button', { type: 'button', className: 'sub' }, '一緒に走った人を直す'); w.addEventListener('click', () => editWith(r)); row.append(w); }
   if (can.edit) {
     const mv = h('button', { type: 'button', className: 'sub' }, '別の県に付け替える'); mv.addEventListener('click', () => moveRun(r));
     const del = h('button', { type: 'button', className: 'sub' }, 'この記録を消す'); del.addEventListener('click', () => view ? Team.removeRun(view, r) : removeRun(r));
@@ -182,6 +186,27 @@ function runCard(r, pr, isRep) {
   a.append(row);
   if (view && isRep) a.append(Team.repLog(view, pr.id));
   return a;
+}
+
+// 一緒に走った人を直す。チームではメンバーをチェックで選び、チーム外の人は名前を文字で入れる
+const parseNames = t => (t || '').split(/[、,，\s]+/).map(x => x.trim().slice(0, 20)).filter(Boolean).slice(0, 5);
+async function editWith(r) {
+  const box = h('div', { className: 'withbox' });
+  let checks = [];
+  if (view) {
+    const others = view.members.filter(m => !m.left_at && m.user_id !== r.author);
+    if (others.length) {
+      box.append(h('p', { className: 'note' }, 'チームのメンバー'));
+      for (const m of others) { const l = h('label', { className: 'chk' }), c = h('input', { type: 'checkbox', value: m.user_id, checked: (r.with_users || []).includes(m.user_id) }); l.append(c, m.name); box.append(l); checks.push(c); }
+    }
+  }
+  const inp = h('input', { type: 'text', id: 'withEdit', maxLength: 60, value: (r.with_names || []).join('、'), placeholder: '例：ゆうき、さき' });
+  box.append(h('p', { className: 'note' }, view ? 'チーム外の人（読点で区切る。5人まで）' : '名前（読点で区切る。5人まで）'), inp);
+  const ok = await dialog('一緒に走った人', '一緒に走った人を直す', `${r.date}「${r.title}」`, null, [], box, '保存');
+  if (!ok) return;
+  const ids = checks.filter(c => c.checked).map(c => c.value), names = parseNames(inp.value);
+  if (view) { await Team.editWith(view, r, ids, names); return; }
+  r.with_names = names; save(); select(r.pref_id, r.id); toast('保存しました');
 }
 
 // 消す（数秒だけ元に戻せる）
@@ -266,7 +291,7 @@ function refresh() {
   document.body.classList.toggle('teamview', !!view);
   if (typeof Team !== 'undefined') Team.drawBar();
   $('nDone').firstChild.textContent = byPref.size;
-  $('nKm').firstChild.textContent = runs().reduce((s, r) => s + (+r.distance_km || 0), 0).toFixed(1);
+  $('nKm').firstChild.textContent = Ach.total(runs()).toFixed(1);
   $('replay').disabled = byPref.size < 10; $('replayNote').hidden = byPref.size >= 10;
   drawMap(); drawChips(); drawAch(); drawHall();
 }
@@ -364,7 +389,7 @@ function journey() {
   const order = [...reps].sort((a, b) => Ach.startOf(a) - Ach.startOf(b));
   const first = Ach.firsts(runs())[0], last = order[order.length - 1];
   const days = first && last ? Math.round((Ach.startOf(last) - Ach.startOf(first)) / 86400000) + 1 : 0;
-  return { order, first, last, days, km: runs().reduce((s, r) => s + (+r.distance_km || 0), 0).toFixed(1) };
+  return { order, first, last, days, km: Ach.total(runs()).toFixed(1) };
 }
 async function grandFinale(rec) {
   document.body.classList.remove('gold');
@@ -440,7 +465,7 @@ function progressImage() {
   for (const r of reps) line(g, r.fitted, P, '#ffffff', 1.6);
   const done = REG.map(([n, ids], i) => [n, ids.filter(id => byPref.has(id)).length, ids.length]);
   text(g, `${byPref.size}`, 72, 1180, 120, 900, acc); text(g, '/ 47 ピース', 72 + (byPref.size >= 10 ? 150 : 80), 1180, 40, 700, C.soft);
-  text(g, `${runs().reduce((s, r) => s + (+r.distance_km || 0), 0).toFixed(1)} km`, 1008, 1180, 64, 700, C.ink, 'right');
+  text(g, `${Ach.total(runs()).toFixed(1)} km`, 1008, 1180, 64, 700, C.ink, 'right');
   text(g, '描いた距離の合計', 1008, 1110, 26, 500, C.soft, 'right');
   done.forEach(([n, k, all], i) => { const x = 72 + (i % 4) * 240, y = 1245 + Math.floor(i / 4) * 44; text(g, `${n} ${k}/${all}`, x, y, 24, k === all ? 700 : 500, k === all ? '#c48a00' : C.ink); });
   return c;
@@ -514,7 +539,7 @@ async function readTrack(f) {
 let parsed = null, fitRes = null, fitFor = null, fileName = '', job = 0, autoTitle = '', lastRank = null;
 const msg = (t, err) => { $('addMsg').textContent = t; $('addMsg').className = 'msg' + (err ? ' err' : ''); };
 const prog = (i, n, label) => { $('progRow').hidden = false; $('prog').style.width = (100 * i / n) + '%'; $('progTxt').textContent = label; };
-function resetAdd() { parsed = fitRes = fitFor = lastRank = null; $('title').value = autoTitle = ''; $('file').value = ''; $('pick').hidden = true; $('progRow').hidden = true; $('prev').textContent = ''; $('ranks').textContent = ''; $('notime').hidden = true; $('weak').hidden = true; $('save').disabled = true; $('save').textContent = 'ピースをはめる'; msg(''); }
+function resetAdd() { parsed = fitRes = fitFor = lastRank = null; $('title').value = autoTitle = ''; $('withNames').value = ''; $('file').value = ''; $('pick').hidden = true; $('progRow').hidden = true; $('prev').textContent = ''; $('ranks').textContent = ''; $('notime').hidden = true; $('weak').hidden = true; $('save').disabled = true; $('save').textContent = 'ピースをはめる'; msg(''); }
 const panels = ['add', 'draft', 'menu', 'team'];
 function openPanel(id) { panels.forEach(p => $(p).hidden = p !== id); $('openMenu').setAttribute('aria-expanded', String(id === 'menu')); if (id) $(id).scrollIntoView({ behavior: 'smooth', block: 'start' }); }
 
@@ -571,6 +596,13 @@ $('save').addEventListener('click', async () => {
   if (!parsed.hasTime) { const v = $('runDate').value; if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) { msg('走った日を入れてください', true); return; } date = v; start = null; }
   else date = ymd(parsed.start);
   const t = parsed.moving || parsed.elapsed, tr = fitRes.track;
+  // 同じ走りがもう入っていないか（入れ間違いの確認）
+  const probe = { distance_km: +(parsed.distance / 1000).toFixed(2), start: start ? new Date(start).toISOString() : null, date };
+  const dup = runs().find(x => Ach.sameRun(x, probe));
+  if (dup) {
+    const go = await dialog('確認', 'この記録はもう入っています', `${dup.date}「${dup.title}」（${dup.pref}）と同じ走りのようです。それでも入れますか？ 入れた場合、合計距離には1回分だけ数えます。`, null, [], null, 'それでも入れる');
+    if (!go) return;
+  }
   const xs = tr.map(p => p[0]), ys = tr.map(p => p[1]), lat = ys.reduce((a, b) => a + b, 0) / ys.length;
   const rec = {
     id: 'r' + Date.now().toString(36), pref_id: fitFor.id, pref: fitFor.name, date, start: start ? new Date(start).toISOString() : null, has_time: parsed.hasTime,
@@ -584,7 +616,7 @@ $('save').addEventListener('click', async () => {
     rank_top: lastRank ? lastRank[0].id : null, rank_ratio: lastRank && lastRank[1] ? +(lastRank[1].score / lastRank[0].score).toFixed(2) : null,
     real_pref: realPref(parsed.points[0]),
     extent_km: +Math.max((Math.max(...xs) - Math.min(...xs)) * 111.32 * Math.cos(lat * Math.PI / 180), (Math.max(...ys) - Math.min(...ys)) * 110.574).toFixed(2),
-    fitted: fitRes.fitted, track: tr, added: new Date().toISOString(),
+    fitted: fitRes.fitted, track: tr, added: new Date().toISOString(), with_names: parseNames($('withNames').value),
   };
   if (view) { await Team.addRun(view, rec); resetAdd(); openPanel(null); return; }
   data.runs.push(rec); data.rep[rec.pref_id] = rec.id; data.sinceBackup = (data.sinceBackup || 0) + 1;
