@@ -2,7 +2,7 @@
 const NS = 'http://www.w3.org/2000/svg';
 const DATA_KEY = 'prefpuzzle.data', OLD_KEY = 'prefpuzzle.runs.v1', SEEN = 'prefpuzzle.seen.v1', INST = 'prefpuzzle.install.closed';
 const DATA_VERSION = 3;
-const APP_VERSION = '2026-12-22a';   // 報告メールに入れる版
+const APP_VERSION = '2026-12-22f';   // 報告メールに入れる版
 const $ = id => document.getElementById(id);
 const REG = Ach.REG;
 const FONT = '"Zen Kaku Gothic New","Hiragino Sans","Yu Gothic",sans-serif';
@@ -135,6 +135,7 @@ function closeDetail() {
 function select(id, runId) {
   sel = id;
   document.querySelectorAll('#map .p').forEach(p => p.classList.toggle('sel', +p.dataset.id === id));
+  clearMiniMaps();
   const pr = prefOf(id), rep = byPref.get(id), d = $('detail'); d.textContent = '';
   if (!rep) {
     const box = h('div', { className: 'dbox' }), head = h('div', { className: 'head' });
@@ -161,6 +162,39 @@ function select(id, runId) {
     if (runId) { const i = list.findIndex(r => r.id === runId); if (i > 0) requestAnimationFrame(() => { hist.scrollLeft = i * (hist.clientWidth + 16); }); }
   }
   if (innerWidth < 860) d.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+
+// ---------- 地図（Leaflet と国土地理院の地図。必要になったときだけ読み込む） ----------
+let leafletP = null;
+function loadLeaflet() {
+  if (window.L) return Promise.resolve();
+  if (!leafletP) leafletP = new Promise((res, rej) => {
+    const c = document.createElement('link'); c.rel = 'stylesheet'; c.href = 'lib/leaflet.css'; document.head.append(c);
+    const sc = document.createElement('script'); sc.src = 'lib/leaflet.js'; sc.onload = res; sc.onerror = () => { leafletP = null; rej(new Error('地図を読み込めませんでした')); }; document.head.append(sc);
+  });
+  return leafletP;
+}
+const GSI = 'https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png';
+let miniMaps = [];
+function clearMiniMaps() { miniMaps.forEach(m => { try { m.remove(); } catch (e) {} }); miniMaps = []; }
+// カードの「実際に走った道」に地図を重ねる（見えてから読み込む。つながらなければ線だけのまま）
+function miniMap(holder, track) {
+  if (navigator.onLine === false || typeof IntersectionObserver === 'undefined') return;
+  const io = new IntersectionObserver(async es => {
+    if (!es.some(e => e.isIntersecting)) return; io.disconnect();
+    try { await loadLeaflet(); } catch (e) { return; }
+    if (!holder.isConnected) return;
+    const div = h('div', { className: 'tmap' }); holder.append(div);
+    const m = L.map(div, { zoomControl: false, dragging: false, touchZoom: false, scrollWheelZoom: false, doubleClickZoom: false, boxZoom: false, keyboard: false, tap: false, attributionControl: true });
+    m.attributionControl.setPrefix(false);
+    L.tileLayer(GSI, { maxZoom: 18, attribution: '国土地理院' }).addTo(m);
+    const ll = track.map(([lo, la]) => [la, lo]);
+    L.polyline(ll, { color: '#ffffff', weight: 6, opacity: .9 }).addTo(m);
+    const pl = L.polyline(ll, { color: '#ff5a36', weight: 3 }).addTo(m);
+    m.fitBounds(pl.getBounds(), { padding: [8, 8] }); miniMaps.push(m);
+    holder.classList.add('withmap');
+  });
+  io.observe(holder);
 }
 
 // ---------- 一致率（はめた軌跡の面と県の面の重なり） ----------
@@ -212,7 +246,14 @@ function runCard(r, pr, isRep) {
   a.append(x, head, sub);
   const m = h('div', { className: 'minis' });
   m.append(fig(miniSvg(pr.polys.flat(), r.fitted, 10, 0), '県の形にはめた軌跡'));
-  if (r.track) m.append(fig(miniSvg([], r.track, 14, 1), '実際に走った道'));
+  if (r.track) {
+    const f = fig(miniSvg([], r.track, 14, 1), '実際に走った道（押すと大きな地図）'), holder = h('div', { className: 'tm' });
+    holder.append(f.querySelector('svg')); f.prepend(holder); f.classList.add('tfig');
+    f.tabIndex = 0; f.setAttribute('role', 'button');
+    const big = () => { if (view) return; if (navigator.onLine === false) { toast('地図は電波がつながっているときに見られます'); return; } Team.routeMap({ points: r.track, name: `${pr.name}　${r.title}`, author_name: r.date, distance_km: r.distance_km }); };
+    f.addEventListener('click', big); f.addEventListener('keydown', e => { if (e.key === 'Enter') big(); });
+    m.append(f); if (!view) miniMap(holder, r.track); else { f.classList.remove('tfig'); f.removeAttribute('role'); f.tabIndex = -1; f.querySelector('figcaption').textContent = '実際に走った道'; }
+  }
   else if (!view) m.append(h('p', { className: 'note' }, '実際に走った道は、この端末にはありません（アカウントの写しには入れていないため）。バックアップファイルから戻すと表示されます。'));
   a.append(m);
   if (view && view.tutorial) { const p = h('p', { className: 'byline' }); p.append(h('b', {}, '描いた人　'), r.author_name); a.append(p); }
@@ -232,7 +273,7 @@ function runCard(r, pr, isRep) {
   if (view && view.tutorial) return a;   // 体験中は操作ボタンを出さない
   const can = view ? Team.can(view, r) : { edit: true };
   const img = h('button', { type: 'button', className: 'cbtn' }, '記念画像を保存');
-  img.addEventListener('click', () => saveImage(pieceCard(r, pr), `ランパズル_${pr.name}_${r.date}.png`));
+  img.addEventListener('click', () => saveCardImage(r, pr));
   a.append(img);
   if (!isRep) { const b = h('button', { type: 'button', className: 'cbtn sub' }, 'この記録を代表にする'); b.addEventListener('click', () => view ? Team.setRep(view, pr.id, r.id) : (data.rep[pr.id] = r.id, save(), index(), refresh(), select(pr.id), toast('代表を切り替えました'))); a.append(b); }
   if (can.copy) { const b = h('button', { type: 'button', className: 'cbtn sub' }, '自分の地図にも入れる'); b.addEventListener('click', () => Team.copyToPersonal(r)); a.append(b); }
@@ -424,7 +465,7 @@ function dialog(kind, name, msg, list, extraBtns, extraEl, okLabel) {
     for (const [label, fn, sub] of (extraBtns || [])) { const b = h('button', { type: 'button', className: sub ? 'sub' : '' }, label); b.addEventListener('click', () => { if (fn() === true) close(true); }); btns.append(b); }
     if (okLabel) { const c = h('button', { type: 'button', className: 'sub', id: 'celCancel' }, 'やめる'); c.addEventListener('click', () => close(false)); btns.append(c); }
     const ok = h('button', { type: 'button', id: 'celOk' }, okLabel || '閉じる'); ok.addEventListener('click', () => close(true)); btns.append(ok);
-    $('cel').hidden = false; ok.focus();
+    $('cel').hidden = false; ok.focus({ preventScroll: true }); $('cel').querySelector('.box').scrollTop = 0;
   });
 }
 
@@ -584,6 +625,53 @@ async function saveImage(cv, name) {
   try { if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file] }); return; } } catch (e) { if (e && e.name === 'AbortError') return; }
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+// 記念画像。実際に走った道があるときは、背景に地図を入れるかを選べる（初めは入れない）
+async function saveCardImage(r, pr) {
+  const name = `ランパズル_${pr.name}_${r.date}.png`;
+  if (!r.track) { saveImage(pieceCard(r, pr), name); return; }
+  const box = h('div', { style: 'text-align:left' }), l = h('label', { className: 'chk' }), c = h('input', { type: 'checkbox', id: 'imgMap' });
+  l.append(c, '「実際に走った道」の背景に地図を入れる'); box.append(l, h('p', { className: 'note', style: 'margin:6px 0 0' }, '地図を入れると、走った場所がわかるようになります。SNSなどに載せるときは気をつけてください。'));
+  const ok = await dialog('記念画像', '記念画像を保存', '', null, [], box, '保存する');
+  if (!ok) return;
+  const cv = pieceCard(r, pr);
+  if (c.checked) {
+    toast('地図を入れています…', null, 20000);
+    try { await mapInto(cv, r.track, 580, 290, 410, 520); toast('地図を入れました'); }
+    catch (e) { toast('地図を入れられなかったので、地図なしで保存します', null, 4000); }
+  }
+  saveImage(cv, name);
+}
+// 国土地理院の地図を canvas に描き、その上に軌跡を重ねる（地図のある範囲を描き直す）
+async function mapInto(cv, track, x, y, w, hgt) {
+  if (navigator.onLine === false) throw new Error('offline');
+  const g = cv.getContext('2d'), acc = document.body.classList.contains('gold') ? C.gold : C.done;
+  const wx = (lon, z) => (lon + 180) / 360 * 256 * 2 ** z;
+  const wy = (lat, z) => { const s = Math.sin(lat * Math.PI / 180); return (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * 256 * 2 ** z; };
+  const lo = track.map(p => p[0]), la = track.map(p => p[1]);
+  const lo0 = Math.min(...lo), lo1 = Math.max(...lo), la0 = Math.min(...la), la1 = Math.max(...la);
+  let z = 17; while (z > 5 && ((wx(lo1, z) - wx(lo0, z)) > w * 0.86 || (wy(la0, z) - wy(la1, z)) > hgt * 0.86)) z--;
+  const cx = (wx(lo0, z) + wx(lo1, z)) / 2, cy = (wy(la0, z) + wy(la1, z)) / 2, left = cx - w / 2, top = cy - hgt / 2;
+  const tiles = [];
+  for (let tx = Math.floor(left / 256); tx <= Math.floor((left + w) / 256); tx++) for (let ty = Math.floor(top / 256); ty <= Math.floor((top + hgt) / 256); ty++) tiles.push([tx, ty]);
+  const imgs = await Promise.all(tiles.map(([tx, ty]) => new Promise((res, rej) => {
+    const im = new Image(); im.crossOrigin = 'anonymous'; const t = setTimeout(() => rej(new Error('timeout')), 10000);
+    im.onload = () => { clearTimeout(t); res(im); }; im.onerror = () => { clearTimeout(t); rej(new Error('tile')); };
+    im.src = GSI.replace('{z}', z).replace('{x}', tx).replace('{y}', ty);
+  })));
+  // いったん白く塗って、角を丸めた枠の中に地図を描く
+  g.fillStyle = '#ffffff'; g.fillRect(x - 12, y - 12, w + 24, hgt + 60);
+  g.save(); g.beginPath(); if (g.roundRect) g.roundRect(x, y, w, hgt, 18); else g.rect(x, y, w, hgt); g.clip();
+  tiles.forEach(([tx, ty], i) => g.drawImage(imgs[i], Math.round(x + tx * 256 - left), Math.round(y + ty * 256 - top)));
+  const P = ([lon, lat]) => [x + wx(lon, z) - left, y + wy(lat, z) - top];
+  line(g, track, P, '#ffffff', 11); line(g, track, P, acc, 6);
+  g.fillStyle = 'rgba(255,255,255,.85)'; g.fillRect(x + w - 150, y + hgt - 30, 150, 30);
+  text(g, '地図：国土地理院', x + w - 10, y + hgt - 9, 18, 500, C.soft, 'right');
+  g.restore();
+  // 縮尺（1 km、入りきらなければ 500 m）
+  const mpp = 156543.03 * Math.cos(((la0 + la1) / 2) * Math.PI / 180) / 2 ** z, km = 1000 / mpp <= w * 0.6 ? 1000 : 500;
+  g.fillStyle = C.ink; g.fillRect(x + 20, y + hgt + 30, km / mpp, 5); text(g, km === 1000 ? '1 km' : '500 m', x + 20, y + hgt + 20, 24, 700, C.ink);
+  g.getImageData(0, 0, 1, 1);   // 地図の画像が使えない（保存できない）ときは、ここで止まる
 }
 function saveCert() { saveImage(certificate(), 'ランパズル_走破証明書.png'); }
 $('cert').addEventListener('click', saveCert);
@@ -767,25 +855,118 @@ async function draftFit(id) {
 }
 
 // ---------- お知らせ（news.json に新しい順で書く。読んでいないものがあれば、メニューに印を付ける） ----------
-const NEWS = 'prefpuzzle.news.seen';
+const NEWS = 'prefpuzzle.news.seen', NEWS_READ = 'prefpuzzle.news.read';
 let news = [];
 async function loadNews() {
   try { news = await fetch('news.json', { cache: 'no-store' }).then(r => r.ok ? r.json() : []); } catch (e) { news = []; }
+  // 新しい順に並べる（同じ日なら news.json に書いた順）
+  news = news.map((n, i) => ({ n, i })).sort((a, b) => (b.n.date || '').localeCompare(a.n.date || '') || a.i - b.i).map(x => x.n);
   markNews();
 }
-function markNews() {
-  let seen = ''; try { seen = localStorage.getItem(NEWS) || ''; } catch (e) {}
-  const fresh = news.length && news[0].id !== seen;
-  $('openMenu').classList.toggle('dot', !!fresh); $('mNews').classList.toggle('dot', !!fresh);
-  $('newsSub').textContent = fresh ? '新しいお知らせがあります' : 'アップデートの内容';
+// 読んだお知らせの id。前の版（最後に見た1件だけ覚えていた）からも引き継ぐ
+function readSet() {
+  let r = null; try { r = JSON.parse(localStorage.getItem(NEWS_READ) || 'null'); } catch (e) {}
+  if (Array.isArray(r)) return new Set(r);
+  let old = ''; try { old = localStorage.getItem(NEWS) || ''; } catch (e) {}
+  const i = news.findIndex(n => n.id === old);
+  return new Set(i >= 0 ? news.slice(i).map(n => n.id) : []);
 }
-$('mNews').addEventListener('click', () => {
-  const ul = h('ul', { className: 'news' });
-  if (!news.length) ul.append(h('li', {}, 'お知らせはまだありません。'));
-  for (const n of news.slice(0, 20)) { const li = h('li'); li.append(h('small', {}, n.date), h('b', {}, n.title)); const pl = h('ul'); (n.points || []).forEach(p => pl.append(h('li', {}, p))); li.append(pl); ul.append(li); }
-  if (news.length) { try { localStorage.setItem(NEWS, news[0].id); } catch (e) {} markNews(); }
-  dialog('お知らせ', 'アップデートの内容', '', null, [], ul);
+const unreadNews = () => { const r = readSet(); return news.filter(n => !r.has(n.id)); };
+function markNews() {
+  try { if (news.length && !localStorage.getItem(NEWS_READ)) localStorage.setItem(NEWS_READ, JSON.stringify([...readSet()])); } catch (e) {}   // 前の版の既読を引き継いで保存
+  const n = unreadNews().length;
+  $('openMenu').classList.toggle('dot', !!n); $('mNews').classList.toggle('dot', !!n);
+  $('newsSub').textContent = n ? `未読のお知らせが${n}件あります` : 'アップデートの内容';
+}
+// メールのように題名だけ並べ、押すと中身が開く。開いたものから既読にする
+const vtitle = n => (n.ver ? `Ver. ${n.ver} アップデート` : 'お知らせ');
+function markRead(ids) {
+  const r = readSet(); ids.forEach(id => r.add(id));
+  try { localStorage.setItem(NEWS_READ, JSON.stringify([...r])); } catch (e) {}
+  markNews();
+}
+$('mNews').addEventListener('click', async () => {
+  const unread = new Set(unreadNews().map(n => n.id));
+  const box = h('div');
+  const ul = h('ul', { className: 'mail' });
+  if (!news.length) ul.append(h('li', { className: 'empty' }, 'お知らせはまだありません。'));
+  const count = h('p', { className: 'note', style: 'margin:0 0 8px' });
+  const setCount = () => { const n = unreadNews().length; count.textContent = n ? `未読 ${n}件` : 'すべて既読です'; allBtn.hidden = !n; };
+  const allBtn = h('button', { type: 'button', className: 'sub mini' }, 'すべて既読にする');
+  allBtn.addEventListener('click', () => { markRead(news.map(n => n.id)); ul.querySelectorAll('li.unread').forEach(li => li.classList.remove('unread')); setCount(); });
+  for (const n of news.slice(0, 30)) {
+    const li = h('li', { className: unread.has(n.id) ? 'unread' : '' });
+    const head = h('button', { type: 'button', className: 'mh2' }); head.setAttribute('aria-expanded', 'false');
+    const tx = h('span', { className: 'mt' }); tx.append(h('b', {}, vtitle(n)), h('span', { className: 'ms' }, n.title));
+    head.append(h('span', { className: 'md', ariaLabel: '未読' }), tx, h('small', {}, (n.date || '').slice(5).replace('-', '/')));
+    const body = h('ul', { className: 'mb' }); body.hidden = true; (n.points || []).forEach(p => body.append(h('li', {}, p)));
+    head.addEventListener('click', () => {
+      body.hidden = !body.hidden; head.setAttribute('aria-expanded', String(!body.hidden));
+      if (!body.hidden && li.classList.contains('unread')) { li.classList.remove('unread'); markRead([n.id]); setCount(); }
+    });
+    li.append(head, body); ul.append(li);
+  }
+  const top = h('div', { className: 'mtop' }); top.append(count, allBtn);
+  box.append(top, ul); setCount();
+  const p = dialog('お知らせ', 'アップデートの内容', '', null, [], box);
+  requestAnimationFrame(() => { const b = document.querySelector('#cel .box'); if (b) b.scrollTop = 0; });
+  await p;
 });
+
+// ---------- お問い合わせ（サーバーの contact という仕組みが、管理者のメールに届ける） ----------
+const CONTACT_KINDS = ['不具合', '要望', '質問', 'その他'];
+let contactDraft = { kind: '要望', body: '', reply: '', name: '' };
+function deviceInfo(extra) {
+  return [`アプリ：${APP_VERSION}`, `画面：${view ? (view.tutorial ? 'チュートリアル' : 'チーム「' + view.team.name + '」') : '個人の地図'}`,
+    `ホーム画面のアプリ：${matchMedia('(display-mode: standalone)').matches || navigator.standalone === true ? 'はい' : 'いいえ'}`,
+    `記録：${data ? data.runs.length : 0}件`, `電波：${navigator.onLine === false ? 'なし' : 'あり'}`, `端末：${navigator.userAgent}`, ...(extra ? ['', extra] : [])].join('\n');
+}
+function mailtoContact(d, info) {
+  const to = (window.RP_CONFIG || {}).report || 'runpuzz@gmail.com';
+  location.href = 'mailto:' + to + '?subject=' + encodeURIComponent(`ランパズル お問い合わせ（${d.kind}）`) + '&body=' + encodeURIComponent(d.body + (info ? '\n\n---- 端末の情報 ----\n' + info : ''));
+}
+async function contact(pre) {
+  if (pre) contactDraft = { ...contactDraft, ...pre };
+  const extra = pre && pre.extra || contactDraft.extra || '';
+  contactDraft.extra = extra;
+  for (;;) {
+    const d = contactDraft, f = h('div', { className: 'cform' });
+    const kind = h('select', { id: 'cKind' }); CONTACT_KINDS.forEach(k => kind.append(h('option', { value: k }, k))); kind.value = d.kind;
+    const body = h('textarea', { id: 'cBody', maxLength: 2000, value: d.body, placeholder: '不具合なら、何をしていたときに、どうなったかを書いてもらえると助かります' });
+    const reply = h('input', { type: 'email', id: 'cReply', maxLength: 200, value: d.reply, placeholder: '返事がほしいときだけ', autocomplete: 'email' });
+    const name = h('input', { type: 'text', id: 'cName', maxLength: 40, value: d.name, placeholder: 'なくてもOK' });
+    const hp = h('input', { type: 'text', id: 'cWeb', tabIndex: -1, autocomplete: 'off' }); const hpw = h('div', { className: 'hp' }); hpw.setAttribute('aria-hidden', 'true'); hpw.append(hp);
+    const ck = h('input', { type: 'checkbox', id: 'cInfo', checked: d.info !== false }), cl = h('label', { className: 'chk' }); cl.append(ck, '端末の情報を付ける（アプリの版・ブラウザの種類など。不具合のときに役立ちます）');
+    const info = deviceInfo(extra), pre2 = h('pre', {}, info);
+    const lab = (t, id) => h('label', { htmlFor: id }, t);
+    f.append(lab('種類', 'cKind'), kind, lab('内容（2000文字まで）', 'cBody'), body, lab('返信先のメールアドレス（任意）', 'cReply'), reply, lab('お名前・表示名（任意）', 'cName'), name, hpw, cl, pre2);
+    ck.addEventListener('change', () => { pre2.hidden = !ck.checked; });
+    const ok = await dialog('お問い合わせ', '管理者に送る', '不具合の報告、要望、質問など、なんでもどうぞ。', null, [], f, '管理者に送信');
+    contactDraft = { kind: kind.value, body: body.value, reply: reply.value.trim(), name: name.value.trim(), info: ck.checked, extra };
+    if (!ok) return;
+    if (!contactDraft.body.trim()) { toast('内容を書いてください'); continue; }
+    if (contactDraft.reply && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(contactDraft.reply)) { toast('返信先のメールアドレスを確かめてください'); continue; }
+    const res = await sendContact(contactDraft, ck.checked ? info : '', hp.value);
+    if (res === 'ok') { contactDraft = { kind: '要望', body: '', reply: contactDraft.reply, name: contactDraft.name }; await dialog('お問い合わせ', '送りました', 'ありがとうございます。' + (contactDraft.reply ? '返事が必要な内容なら、書いてもらったメールアドレスに返します。' : '')); return; }
+    if (res === 'busy') { toast('短い時間に何度も送られています。しばらく待ってから送ってください', null, 5000); return; }
+    const again = await dialog('お問い合わせ', '送れませんでした', navigator.onLine === false ? '電波がつながっていないようです。書いた内容は残してあるので、つながってからもう一度送ってください。' : 'サーバーにつながりませんでした。書いた内容は残してあります。メールのアプリから送ることもできます。', null,
+      [['メールのアプリで送る', () => { setTimeout(() => mailtoContact(contactDraft, ck.checked ? info : ''), 0); return true; }, true]], null, 'もう一度書き直す');
+    if (!again) return;
+  }
+}
+async function sendContact(d, info, trap) {
+  const C = window.RP_CONFIG || {};
+  if (!C.url) return 'fail';
+  const headers = { 'Content-Type': 'application/json', apikey: C.key };
+  if ((C.key || '').startsWith('eyJ')) headers.Authorization = 'Bearer ' + C.key;
+  try {
+    const r = await fetch(C.url.replace(/\/$/, '') + '/functions/v1/contact', { method: 'POST', headers, body: JSON.stringify({ kind: d.kind, body: d.body.trim(), reply: d.reply, name: d.name, info, website: trap }) });
+    if (r.status === 429) return 'busy';
+    if (!r.ok) return 'fail';
+    const j = await r.json().catch(() => ({})); return j.ok ? 'ok' : 'fail';
+  } catch (e) { return 'fail'; }
+}
+$('mContact').addEventListener('click', () => { openPanel(null); contact(); });
 
 // ---------- バックアップ ----------
 // 別のデータ（バックアップやアカウントの写し）を個人の記録に混ぜる。同じ記録は上書き。ただし実際に走った道は消さない

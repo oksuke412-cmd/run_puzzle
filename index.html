@@ -114,6 +114,19 @@ header p{margin:8px 0 0;color:var(--soft)}
 .mlist small{display:block;font-size:13px;color:var(--soft)}
 .mlist .r{margin-left:auto;color:var(--soft);font-size:20px}
 .mlinks{display:flex;flex-wrap:wrap;gap:2px 16px}
+.tfig{cursor:pointer}
+.tm{position:relative}
+.tm .tmap{position:absolute;inset:0;border-radius:14px;overflow:hidden;z-index:0;background:transparent}
+.tm .tmap .leaflet-control-attribution{font-size:9px;padding:0 4px}
+.tm.withmap>svg{visibility:hidden}
+.rcard figure .tm .tmap svg{background:none;border-radius:0;width:auto;height:auto;display:inline;max-width:none}
+.cform{text-align:left}
+.cform label{display:block;font-size:13px;color:var(--soft);margin:10px 0 4px}
+.cform select,.cform input[type=text],.cform input[type=email],.cform textarea{width:100%;font:inherit;font-size:16px;border-radius:10px;border:1px solid var(--edge);background:var(--sea);color:var(--ink);padding:8px 12px;min-height:44px}
+.cform textarea{min-height:140px;resize:vertical}
+.cform .chk{font-size:14px;color:var(--ink)}
+.cform .hp{position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden}
+.cform pre{white-space:pre-wrap;font-size:12px;color:var(--soft);background:var(--sea);border-radius:10px;padding:8px 10px;margin:4px 0 0;max-height:120px;overflow:auto}
 .mlinks button{background:transparent;color:var(--soft);border:0;padding:0;min-height:36px;font-weight:500;font-size:14px;text-decoration:underline;text-underline-offset:3px}
 .prev{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;max-width:560px}
 #notime,#weak{border-left:4px solid var(--gold);padding:6px 0 6px 12px;margin:10px 0}
@@ -147,7 +160,25 @@ button.mini{min-height:32px;padding:0 12px;font-size:13px;border-radius:16px;bac
 #openMenu.dot::after{content:'';display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--done);margin-left:6px;vertical-align:middle}
 #mNews.dot b::after{content:'NEW';background:var(--done);color:#fff;font-size:11px;font-weight:800;border-radius:999px;padding:2px 8px;margin-left:6px;vertical-align:2px}
 .news{text-align:left;margin:0;padding:0;list-style:none}
+.mtop{display:flex;align-items:center;justify-content:space-between;gap:8px;text-align:left}
+.mail{list-style:none;margin:0;padding:0;text-align:left;border:1px solid var(--hover);border-radius:14px;overflow:hidden}
+.mail>li{border-top:1px solid var(--hover)}.mail>li:first-child{border-top:0}
+.mh2{display:flex;width:100%;align-items:center;gap:10px;background:transparent;color:var(--ink);border-radius:0;padding:10px 12px;min-height:58px;text-align:left;font-weight:500}
+.mh2 .md{width:10px;height:10px;border-radius:50%;flex:none;background:transparent}
+.mail>li.unread .md{background:var(--done)}
+.mail>li.unread .mh2{background:var(--blink)}
+.mh2 .mt{flex:1 1 auto;min-width:0}
+.mh2 .mt b{display:block;font-size:15px;font-weight:500}
+.mail>li.unread .mh2 .mt b{font-weight:900}
+.mh2 .ms{display:block;font-size:13px;color:var(--soft);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mh2[aria-expanded=true] .ms{white-space:normal}
+.mh2 small{color:var(--soft);font-size:12px;flex:none}
+.mb{margin:0;padding:4px 14px 12px 36px;font-size:14px}
+.mb li{margin:0 0 6px}
 .news li{margin:0 0 14px}
+.news>li{border-radius:12px;padding:8px 10px;border-left:4px solid transparent}
+.news>li.unread{background:var(--blink);border-left-color:var(--done)}
+.nnew{background:var(--done);color:#fff;font-size:11px;font-weight:800;border-radius:999px;padding:1px 8px;margin-left:8px}
 .news b{display:block}
 .news small{color:var(--soft)}
 .news ul{margin:4px 0 0;padding-left:1.2em;font-size:14px}
@@ -223,7 +254,7 @@ body.teamview #backup,body.tutview #backup{display:none}
    <button id="mInstallTop" class="mwarn" type="button" hidden><b>📲 ホーム画面に追加しよう</b><span>アプリのように1タップで開けて、記録も消えにくくなります</span></button>
    <p class="mlab">あそぶ</p>
    <div class="tiles">
-    <button id="mTeam" class="tile t1" type="button"><span class="ico" aria-hidden="true">👥</span><span><b>チームパズル</b><small>友達と1枚の地図を埋める</small></span></button>
+    <button id="mTeam" class="tile t1" type="button"><span class="ico" id="mTeamIco" aria-hidden="true">👥</span><span><b id="mTeamT">チームパズル</b><small id="mTeamS">友達と1枚の地図を埋める</small></span></button>
     <button id="mDraft" class="tile t2" type="button"><span class="ico" aria-hidden="true">🧭</span><span><b>下書きチェック</b><small>走る前に何県に見えるか試す</small></span></button>
    </div>
    <p class="mlab">見る・残す</p>
@@ -233,7 +264,7 @@ body.teamview #backup,body.tutview #backup{display:none}
     <button id="mBackup" type="button"><span class="i" aria-hidden="true">💾</span><span><b>バックアップ</b><small>記録をファイルに書き出す・戻す</small></span><span class="r" aria-hidden="true">›</span></button>
    </div>
    <p class="mlab">はじめての人・その他</p>
-   <div class="mlinks"><button id="mTut" type="button">チュートリアル</button><button id="mInstall" type="button">ホーム画面に追加する方法</button><button id="mPrivacy" type="button">保存するデータと消し方</button></div>
+   <div class="mlinks"><button id="mTut" type="button">チュートリアル</button><button id="mInstall" type="button">ホーム画面に追加する方法</button><button id="mPrivacy" type="button">保存するデータと消し方</button><button id="mContact" type="button">お問い合わせ</button></div>
   </div>
 
   <div id="team" class="panel" hidden>
@@ -377,7 +408,7 @@ body.gold #map .p.d{stroke:#a87800}
   <div class="fold">
    <button class="fhead" id="routesHead" type="button" aria-expanded="false" aria-controls="routesBody"><b>共有ルート</b><span class="n" id="routesN"></span><small id="routesSum">チームで走るコースを共有</small><span class="t">ひらく ▾</span></button>
    <div class="fbody" id="routesBody" hidden>
-    <p class="note" style="margin:0 0 10px">これから走るコース（GPX・FIT・TCX）を、このチームの中だけで共有できます。<b>地図の上の本当の場所がそのまま入る</b>ので、見られるのはこのチームのメンバーだけです。共有した人と管理役が消せます。チームを抜けると、その人が共有したルートは消えます。</p>
+    <p class="note" style="margin:0 0 10px">これから走るコース（GPX・FIT・TCX）を、このチームの中だけで共有できます。<b>地図の上の本当の場所がそのまま入る</b>ので、見られるのはこのチームのメンバーだけです。共有した人と管理役が消せます。チームを抜けると、その人が共有したルートは消えます。「地図で見る」では、国土地理院の地図の上にコースと何km地点かを出し、走りながら現在地も重ねられます。</p>
     <div class="row"><button id="routeAdd" type="button">＋ ルートを共有する</button></div>
     <div id="routeList" class="routes"></div>
    </div>
@@ -501,6 +532,8 @@ footer p{margin:0 0 6px;max-width:70ch}
 #cel p{margin:0 0 16px}
 #cel ul{text-align:left;margin:0 0 16px;padding-left:1.2em;columns:2;column-gap:20px;font-size:15px}
 #cel .news,#cel .news ul,#cel ul.plain{columns:auto;text-align:left}
+#cel ul.mail{columns:auto;padding:0;margin:0;font-size:inherit}
+#cel ul.mb{columns:auto;margin:0;padding:4px 14px 12px 36px;font-size:14px;line-height:1.6}
 #cel .news ul{margin:6px 0 0;padding-left:1.2em;font-size:15px;line-height:1.6}
 #cel .news ul li{margin:0 0 6px}
 #cel .news>li{border-top:1px solid var(--hover);padding-top:10px}
@@ -514,6 +547,24 @@ footer p{margin:0 0 6px;max-width:70ch}
 </style>
 <div id="cel" hidden role="dialog" aria-modal="true" aria-labelledby="celName"><div class="box"><div class="kind" id="celKind"></div><h2 id="celName"></h2><p id="celMsg"></p><ul id="celList" hidden></ul><div id="celExtra"></div><div class="row" id="celBtns"></div></div></div>
 <canvas id="fx" hidden></canvas>
+<div id="rmap" hidden role="dialog" aria-modal="true" aria-labelledby="rmapTitle">
+ <div class="rmhead"><div class="rmt"><b id="rmapTitle"></b><small id="rmapSub"></small></div><button type="button" class="cx" id="rmapClose" aria-label="地図を閉じる">×</button></div>
+ <div id="rmapMap"></div>
+ <div class="rmfoot"><button type="button" class="sub" id="rmapMe">現在地を表示</button><button type="button" id="rmapGo">スタート地点への行き方</button></div>
+ <p class="rmnote" id="rmapNote"></p>
+</div>
+<style>
+#rmap{position:fixed;inset:0;z-index:15;background:var(--sea);display:flex;flex-direction:column;padding:max(10px,env(safe-area-inset-top,0px)) 10px max(10px,env(safe-area-inset-bottom,0px))}
+#rmap[hidden]{display:none!important}
+.rmhead{display:flex;align-items:center;gap:10px;padding:4px 4px 8px;position:relative;min-height:46px}
+.rmt{flex:1 1 auto;padding-right:44px}.rmt b{display:block;font-size:18px;overflow-wrap:anywhere}.rmt small{color:var(--soft);font-size:13px}
+.rmhead .cx{top:2px;right:2px}
+#rmapMap{flex:1 1 auto;border-radius:16px;overflow:hidden;background:#dde7ea}
+.rmfoot{display:flex;flex-wrap:wrap;gap:8px;padding:10px 0 4px}.rmfoot button{flex:1 1 160px}
+.rmnote{font-size:12px;color:var(--soft);margin:2px 4px 0}
+.kmlab{background:#fff;border:2px solid #ff5a36;border-radius:999px;color:#b8341a;font:800 11px/16px sans-serif;text-align:center;white-space:nowrap}
+.kmlab.s{background:#1f9d55;border-color:#1f9d55;color:#fff}.kmlab.g{background:#0a2730;border-color:#0a2730;color:#fff}
+</style>
 <div id="toast" hidden><span id="toastTxt"></span></div>
 <button id="skip" type="button" class="sub" hidden>スキップ</button>
 

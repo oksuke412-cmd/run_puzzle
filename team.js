@@ -47,7 +47,7 @@ const Team = (() => {
       `日時：${(e.at || new Date()).toLocaleString('ja-JP')}`, `内容：${e.msg || '（なし）'}`, `コード：${e.code || '（なし）'}`,
       `画面：${view ? 'チーム「' + view.team.name + '」' : '個人の地図'}／${scr}`, `ログイン：${me ? 'あり' : 'なし'}`, `電波：${navigator.onLine === false ? 'なし' : 'あり'}`,
       `アプリ：${typeof APP_VERSION !== 'undefined' ? APP_VERSION : '?'}`, `端末：${navigator.userAgent}`].join('\n');
-    location.href = 'mailto:' + REPORT_TO + '?subject=' + encodeURIComponent('ランパズル エラー報告') + '&body=' + encodeURIComponent(body);
+    contact({ kind: '不具合', extra: body.split('---- ここから下は自動で入れた情報です ----\n')[1] || '' });
   }
   function downNote() {
     const p = h('div', { className: 'warnline' }); p.append(h('span', {}, DOWN));
@@ -235,28 +235,35 @@ const Team = (() => {
     }
   }
   function close() {
-    Chat.leave(); view = null; index(); sel = null; refresh(); showLatest();
+    closeMap(); Chat.leave(); view = null; index(); sel = null; refresh(); showLatest();
     const fresh = newlyUnlocked(); if (fresh.length) celebrate(fresh, 'import');
   }
 
-  // ---------- ランキング（記録を描いた人で数える。一緒に走った人は数えない） ----------
-  const RANKS = [['km', '走行距離'], ['pieces', 'はめたピース'], ['prefs', '描いた県'], ['match', '一致率']];
+  // ---------- ランキング ----------
+  // 走行距離・最長の1本・星・仲良しは、描いた人と「一緒に走った人」（メンバーとして選んだ人）の両方に数える。はめたピースと一致率は描いた人だけ
+  const RANKS = [['km', '走行距離'], ['long', '最長の1本'], ['stars', '星の数'], ['pals', '仲良し賞'], ['pieces', 'はめたピース'], ['match', '一致率']];
   let rankTab = 'km', rankT = null;
   function people(v) {
     const ps = new Map();
-    for (const m of v.members) ps.set(m.user_id, { uid: m.user_id, name: m.name, former: !!m.left_at, runs: [], pieces: 0 });
+    for (const m of v.members) ps.set(m.user_id, { uid: m.user_id, name: m.name, former: !!m.left_at, runs: [], ran: [], pieces: 0 });
     const keyOf = r => r.author || 'n:' + (r.author_name || '');
-    for (const r of v.ctx.runs) { const k = keyOf(r); if (!ps.has(k)) ps.set(k, { uid: r.author, name: r.author_name || '不明', former: true, runs: [], pieces: 0 }); ps.get(k).runs.push(r); }
+    for (const r of v.ctx.runs) {
+      const k = keyOf(r); if (!ps.has(k)) ps.set(k, { uid: r.author, name: r.author_name || '不明', former: true, runs: [], ran: [], pieces: 0 });
+      ps.get(k).runs.push(r); ps.get(k).ran.push(r);
+      for (const u of r.with_users || []) { const p = ps.get(u); if (p && u !== r.author) p.ran.push(r); }
+    }
     for (const r of reps) { const p = ps.get(keyOf(r)); if (p) p.pieces++; }
-    return [...ps.values()].filter(p => !p.former || p.runs.length);
+    return [...ps.values()].filter(p => !p.former || p.ran.length);
   }
   function drawRank() {
     const v = view; if (!v || v.tutorial || !$('rankList')) return;
     let wait = 0;
     const val = p => {
-      if (rankTab === 'km') return { n: Ach.total(p.runs), t: Ach.total(p.runs).toFixed(1), u: 'km' };
+      if (rankTab === 'km') { const km = Ach.total(p.ran); return { n: km, t: km.toFixed(1), u: 'km' }; }   // 同じ走りの重複は1回分
+      if (rankTab === 'long') { let b = null; for (const r of p.ran) if (!b || +r.distance_km > +b.distance_km) b = r; return b ? { n: +b.distance_km, t: (+b.distance_km).toFixed(1) + ' km', u: b.pref } : { n: 0, t: '–', u: '' }; }
+      if (rankTab === 'stars') { let n = 0; for (const id of new Set(p.ran.map(r => r.pref_id))) n += (prefOf(id) || {}).diff || 0; return { n, t: '★' + n, u: '' }; }
+      if (rankTab === 'pals') { const n = Ach.uniq(p.ran).filter(r => (r.with_users || []).length || (r.with_names || []).length).length; return { n, t: String(n), u: '回' }; }
       if (rankTab === 'pieces') return { n: p.pieces, t: String(p.pieces), u: 'ピース' };
-      if (rankTab === 'prefs') { const n = new Set(p.runs.map(r => r.pref_id)).size; return { n, t: String(n), u: '県' }; }
       let best = null;
       for (const r of p.runs) { const m = matchOf(r); if (m == null) { wait++; continue; } if (!best || m > best.m) best = { m, r }; }
       return best ? { n: best.m, t: best.m + '%', u: best.r.pref } : { n: -1, t: '–', u: '' };
@@ -269,9 +276,15 @@ const Team = (() => {
       const li = h('li'); li.append(h('span', { className: 'no' }, String(i + 1)), avatar(v, p.uid, p.name), h('span', { className: 'nm' }, p.name + (p.former ? '（元メンバー）' : '') + (me && p.uid === me.id ? '（あなた）' : '')));
       const vv = h('span', { className: 'v' }, x.t); if (x.u) vv.append(h('small', {}, x.u)); li.append(vv); ol.append(li);
     });
-    $('rankNote').textContent = (rankTab === 'match' ? 'その人のいちばん高い一致率です。' + (wait ? '　計算中の記録があります。' : '') : rankTab === 'pieces' ? '地図の代表になっている記録の数です。' : '') + '記録を描いた人で数えます（一緒に走った人は数えません）。';
+    const both = '描いた人と、一緒に走った人（メンバーとして選んだ人）の両方に数えます。';
+    $('rankNote').textContent = rankTab === 'km' ? both + '同じ走りは1回分です。'
+      : rankTab === 'long' ? both + 'いちばん長い1本の距離です。'
+      : rankTab === 'stars' ? both + '描いた県の★（形の難しさ）の合計です。同じ県は1回分です。'
+      : rankTab === 'pals' ? both + '誰かと一緒に走った記録の数です（チーム外の人と走った分も入ります）。'
+      : rankTab === 'pieces' ? '地図の代表になっている記録を描いた人で数えます。'
+      : 'その人が描いた記録の中で、いちばん高い一致率です。' + (wait ? '　計算中の記録があります。' : '');
     const top = rows.find(r => r.x.n > 0);
-    $('rankSum').textContent = top ? `${RANKS.find(r => r[0] === rankTab)[1]}　1位 ${top.p.name} ${top.x.t}${rankTab === 'match' ? '' : ' ' + top.x.u}` : 'まだ記録がありません';
+    $('rankSum').textContent = top ? `${RANKS.find(r => r[0] === rankTab)[1]}　1位 ${top.p.name} ${top.x.t}${['match', 'long'].includes(rankTab) || !top.x.u ? '' : ' ' + top.x.u}` : 'まだ記録がありません';
   }
   function matchChanged() { clearTimeout(rankT); rankT = setTimeout(() => { if (view && !view.tutorial && rankTab === 'match') drawRank(); }, 300); }
 
@@ -303,11 +316,53 @@ const Team = (() => {
       const tx = h('div'); tx.append(h('b', {}, rt.name), h('div', { className: 'meta' }, `${rt.author_name || '不明'}　${ymd(Date.parse(rt.created_at))}　${(+rt.distance_km).toFixed(2)} km`));
       if (rt.note) tx.append(h('div', { className: 'meta' }, rt.note));
       const acts = h('div', { className: 'acts' });
-      acts.append(btn('GPXで保存', () => saveGpx(rt), true), btn('何県に見える？', () => draftPoints(rt.points, (+rt.distance_km).toFixed(2), rt.name), true));
+      const mp = btn('地図で見る', () => routeMap(rt)); mp.classList.add('map');
+      acts.append(mp, btn('GPXで保存', () => saveGpx(rt), true), btn('何県に見える？', () => draftPoints(rt.points, (+rt.distance_km).toFixed(2), rt.name), true));
       if (me && (rt.author === me.id || isOwner(view))) { const d = btn('消す', () => removeRoute(rt), true); d.classList.add('del'); acts.append(d); }
       tx.append(acts); it.append(tx); root.append(it);
     }
   }
+  // ---------- 共有ルートを地図で見る（地図は国土地理院の地図。走りながら現在地も重ねられる） ----------
+  let rm = null, watch = null, meDot = null;
+  const hav = (a, b) => { const R = 6371000, r = Math.PI / 180, dl = (b[1] - a[1]) * r, dn = (b[0] - a[0]) * r, x = Math.sin(dl / 2) ** 2 + Math.cos(a[1] * r) * Math.cos(b[1] * r) * Math.sin(dn / 2) ** 2; return 2 * R * Math.asin(Math.sqrt(x)); };
+  function stopWatch() { if (watch != null) { try { navigator.geolocation.clearWatch(watch); } catch (e) {} watch = null; } meDot = null; $('rmapMe').textContent = '現在地を表示'; }
+  function closeMap() { stopWatch(); $('rmap').hidden = true; if (rm) { rm.remove(); rm = null; } document.body.style.overflow = ''; }
+  async function routeMap(rt) {
+    if (offline()) { toast('地図は電波がつながっているときに見られます'); return; }
+    try { await loadLeaflet(); } catch (e) { toast(e.message); return; }
+    $('rmapTitle').textContent = rt.name; $('rmapSub').textContent = `${rt.author_name || '不明'}　${(+rt.distance_km).toFixed(2)} km`;
+    $('rmapNote').textContent = '地図：国土地理院（地理院タイル）。緑の S がスタート、数字は何km地点か。現在地はこの端末の中だけで使い、どこにも送りません。';
+    $('rmap').hidden = false; document.body.style.overflow = 'hidden';
+    if (rm) rm.remove();
+    const ll = rt.points.map(([lo, la]) => [la, lo]);
+    rm = L.map('rmapMap', { zoomControl: true, attributionControl: true });
+    L.tileLayer('https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png', { maxZoom: 18, attribution: '<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">国土地理院</a>' }).addTo(rm);
+    L.polyline(ll, { color: '#ffffff', weight: 9, opacity: .9 }).addTo(rm);
+    const line = L.polyline(ll, { color: '#ff5a36', weight: 5 }).addTo(rm);
+    const lab = (p, t, cls, w) => L.marker(p, { icon: L.divIcon({ className: '', html: `<div class="kmlab ${cls || ''}">${t}</div>`, iconSize: [w || 26, 20], iconAnchor: [(w || 26) / 2, 10] }), keyboard: false }).addTo(rm);
+    // 1kmごとの印（長いコースは間を空ける）
+    const step = rt.distance_km > 30 ? 5 : rt.distance_km > 15 ? 2 : 1;
+    let d = 0, next = step;
+    for (let i = 1; i < rt.points.length; i++) { d += hav(rt.points[i - 1], rt.points[i]); if (d / 1000 >= next) { lab(ll[i], next); next += step; } }
+    const s0 = rt.points[0], g = rt.points[rt.points.length - 1];
+    if (hav(s0, g) > 150) lab(ll[ll.length - 1], 'G', 'g', 22);
+    lab(ll[0], 'S', 's', 22);
+    rm.fitBounds(line.getBounds(), { padding: [24, 24] });
+    setTimeout(() => rm && rm.invalidateSize(), 100);
+    $('rmapGo').onclick = () => window.open(`https://www.google.com/maps/dir/?api=1&destination=${s0[1]},${s0[0]}&travelmode=walking`, '_blank', 'noopener');
+    $('rmapMe').onclick = () => {
+      if (watch != null) { if (meDot) { meDot.remove(); } stopWatch(); return; }
+      if (!navigator.geolocation) { toast('この端末では現在地が使えません'); return; }
+      let first = true;
+      $('rmapMe').textContent = '現在地を消す';
+      watch = navigator.geolocation.watchPosition(p => {
+        if (!rm) return; const at = [p.coords.latitude, p.coords.longitude];
+        if (!meDot) meDot = L.circleMarker(at, { radius: 8, color: '#ffffff', weight: 3, fillColor: '#2b7bff', fillOpacity: 1 }).addTo(rm); else meDot.setLatLng(at);
+        if (first) { first = false; rm.panTo(at); }
+      }, e => { toast(e.code === 1 ? '現在地の使用が許可されていません（端末の設定で許可してください）' : '現在地がわかりませんでした', null, 4000); stopWatch(); }, { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 });
+    };
+  }
+
   const esc = t => String(t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' }[c]));
   function saveGpx(rt) {
     const body = rt.points.map(([lo, la]) => `<trkpt lat="${la}" lon="${lo}"></trkpt>`).join('\n');
@@ -350,6 +405,9 @@ const Team = (() => {
     const bar = $('viewBar'); if (!bar) return;
     bar.textContent = ''; bar.hidden = !view;
     const teamOn = !!view && !view.tutorial;
+    // メニューの大きなタイル：チームを見ているときは「個人の地図に戻る」にする
+    $('mTeamIco').textContent = teamOn ? '🗾' : '👥'; $('mTeamT').textContent = teamOn ? '個人の地図に戻る' : 'チームパズル';
+    $('mTeamS').textContent = teamOn ? `「${view.team.name}」を閉じて、自分の地図へ` : '友達と1枚の地図を埋める';
     $('rank').hidden = !teamOn; $('routes').hidden = !teamOn;
     if (teamOn) { drawRank(); drawRoutes(); }
     if (view && view.tutorial) { Chat.show(false); $('openAdd').textContent = '＋ 記録を追加'; Tut.drawBar(); return; }
@@ -852,11 +910,16 @@ const Team = (() => {
   async function start() {
     const p = new URLSearchParams(location.search), j = p.get('join');
     if (j) { pendingJoin = j.replace(/[^0-9a-f]/gi, '').slice(0, 12).toLowerCase(); history.replaceState(null, '', location.pathname); }
-    $('mTeam').addEventListener('click', () => { scr = 'home'; openPanel('team'); render(); if (me) loadTeams().then(render).catch(() => {}); });
+    $('mTeam').addEventListener('click', () => {
+      if (view && !view.tutorial) { close(); openPanel(null); window.scrollTo({ top: 0, behavior: 'smooth' }); toast('個人の地図に戻りました'); return; }   // チームを見ているときは「個人の地図に戻る」
+      scr = 'home'; openPanel('team'); render(); if (me) loadTeams().then(render).catch(() => {});
+    });
     $('mPrivacy').addEventListener('click', privacy);
     $('tClose').addEventListener('click', () => openPanel(null));
     Chat.bind();
     $('routeAdd').addEventListener('click', addRoute);
+    $('rmapClose').addEventListener('click', closeMap);
+    addEventListener('keydown', e => { if (e.key === 'Escape' && !$('rmap').hidden) closeMap(); });
     addEventListener('online', () => { drawBar(); flush(); });
     addEventListener('offline', drawBar);
     document.addEventListener('visibilitychange', () => { if (!document.hidden && view) { reload(view.team.id, true); Chat.reload(); } });
@@ -867,5 +930,5 @@ const Team = (() => {
     }
   }
 
-  return { matchChanged, editWith, start, drawBar, addOptions, addRun, earned, byline, names, can, repLog, setRep, removeRun, moveRun, copyToPersonal, personalChanged, close, render };
+  return { routeMap, matchChanged, editWith, start, drawBar, addOptions, addRun, earned, byline, names, can, repLog, setRep, removeRun, moveRun, copyToPersonal, personalChanged, close, render };
 })();
