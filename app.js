@@ -2,7 +2,7 @@
 const NS = 'http://www.w3.org/2000/svg';
 const DATA_KEY = 'prefpuzzle.data', OLD_KEY = 'prefpuzzle.runs.v1', SEEN = 'prefpuzzle.seen.v1', INST = 'prefpuzzle.install.closed';
 const DATA_VERSION = 3;
-const APP_VERSION = '2026-12-22f';   // 報告メールに入れる版
+const APP_VERSION = '2026-12-22g';   // 報告メールに入れる版
 const $ = id => document.getElementById(id);
 const REG = Ach.REG;
 const FONT = '"Zen Kaku Gothic New","Hiragino Sans","Yu Gothic",sans-serif';
@@ -250,9 +250,9 @@ function runCard(r, pr, isRep) {
     const f = fig(miniSvg([], r.track, 14, 1), '実際に走った道（押すと大きな地図）'), holder = h('div', { className: 'tm' });
     holder.append(f.querySelector('svg')); f.prepend(holder); f.classList.add('tfig');
     f.tabIndex = 0; f.setAttribute('role', 'button');
-    const big = () => { if (view) return; if (navigator.onLine === false) { toast('地図は電波がつながっているときに見られます'); return; } Team.routeMap({ points: r.track, name: `${pr.name}　${r.title}`, author_name: r.date, distance_km: r.distance_km }); };
+    const big = () => { if (view && view.tutorial) return; if (navigator.onLine === false) { toast('地図は電波がつながっているときに見られます'); return; } Team.routeMap({ points: r.track, name: `${pr.name}　${r.title}`, author_name: r.date, distance_km: r.distance_km }); };
     f.addEventListener('click', big); f.addEventListener('keydown', e => { if (e.key === 'Enter') big(); });
-    m.append(f); if (!view) miniMap(holder, r.track); else { f.classList.remove('tfig'); f.removeAttribute('role'); f.tabIndex = -1; f.querySelector('figcaption').textContent = '実際に走った道'; }
+    m.append(f); if (!(view && view.tutorial)) miniMap(holder, r.track); else { f.classList.remove('tfig'); f.removeAttribute('role'); f.tabIndex = -1; f.querySelector('figcaption').textContent = '実際に走った道'; }
   }
   else if (!view) m.append(h('p', { className: 'note' }, '実際に走った道は、この端末にはありません（アカウントの写しには入れていないため）。バックアップファイルから戻すと表示されます。'));
   a.append(m);
@@ -283,6 +283,7 @@ function runCard(r, pr, isRep) {
     row.append(ib('👥', '一緒に走った人', () => editWith(r)), ib('⇄', '別の県に付け替え', () => moveRun(r)), ib('🗑', 'この記録を消す', () => view ? Team.removeRun(view, r) : removeRun(r), 'del'));
     a.append(row);
   }
+  if (view) { const tb = Team.trackBtn(view, r); if (tb) { tb.classList.add('cbtn'); a.append(tb); } }
   if (view && isRep) a.append(Team.repLog(view, pr.id));
   return a;
 }
@@ -949,22 +950,24 @@ async function contact(pre) {
     const res = await sendContact(contactDraft, ck.checked ? info : '', hp.value);
     if (res === 'ok') { contactDraft = { kind: '要望', body: '', reply: contactDraft.reply, name: contactDraft.name }; await dialog('お問い合わせ', '送りました', 'ありがとうございます。' + (contactDraft.reply ? '返事が必要な内容なら、書いてもらったメールアドレスに返します。' : '')); return; }
     if (res === 'busy') { toast('短い時間に何度も送られています。しばらく待ってから送ってください', null, 5000); return; }
-    const again = await dialog('お問い合わせ', '送れませんでした', navigator.onLine === false ? '電波がつながっていないようです。書いた内容は残してあるので、つながってからもう一度送ってください。' : 'サーバーにつながりませんでした。書いた内容は残してあります。メールのアプリから送ることもできます。', null,
+    const again = await dialog('お問い合わせ', '送れませんでした', navigator.onLine === false ? '電波がつながっていないようです。書いた内容は残してあるので、つながってからもう一度送ってください。' : `サーバーにつながりませんでした。書いた内容は残してあります。メールのアプリから送ることもできます。\n（くわしく：${contactWhy || '不明'}）`, null,
       [['メールのアプリで送る', () => { setTimeout(() => mailtoContact(contactDraft, ck.checked ? info : ''), 0); return true; }, true]], null, 'もう一度書き直す');
     if (!again) return;
   }
 }
+let contactWhy = '';
 async function sendContact(d, info, trap) {
-  const C = window.RP_CONFIG || {};
+  const C = window.RP_CONFIG || {}; contactWhy = '';
   if (!C.url) return 'fail';
   const headers = { 'Content-Type': 'application/json', apikey: C.key };
   if ((C.key || '').startsWith('eyJ')) headers.Authorization = 'Bearer ' + C.key;
   try {
     const r = await fetch(C.url.replace(/\/$/, '') + '/functions/v1/contact', { method: 'POST', headers, body: JSON.stringify({ kind: d.kind, body: d.body.trim(), reply: d.reply, name: d.name, info, website: trap }) });
     if (r.status === 429) return 'busy';
-    if (!r.ok) return 'fail';
-    const j = await r.json().catch(() => ({})); return j.ok ? 'ok' : 'fail';
-  } catch (e) { return 'fail'; }
+    const j = await r.json().catch(() => ({}));
+    if (r.ok && j.ok) return 'ok';
+    contactWhy = `サーバーの答え：${r.status} ${j.error || j.msg || j.message || ''}`.trim(); return 'fail';
+  } catch (e) { contactWhy = 'サーバーまで届きませんでした（お問い合わせの仕組みがまだ置かれていないか、電波が弱いときに出ます）'; return 'fail'; }
 }
 $('mContact').addEventListener('click', () => { openPanel(null); contact(); });
 

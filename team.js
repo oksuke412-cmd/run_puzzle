@@ -172,7 +172,7 @@ const Team = (() => {
   // ---------- サーバーの記録 → アプリの記録 ----------
   function toRec(row) {
     const p = prefOf(row.pref_id);
-    return { ...row.rec, id: row.id, pref_id: row.pref_id, pref: p ? p.name : '', author: row.author, author_name: row.author_name, with_users: row.with_users || [], _at: row.created_at };
+    return { ...row.rec, id: row.id, pref_id: row.pref_id, pref: p ? p.name : '', author: row.author, author_name: row.author_name, with_users: row.with_users || [], track: Array.isArray(row.track) ? row.track : null, _at: row.created_at };
   }
   function build(team, s) {
     const pend = st.queue.filter(o => o.type === 'add' && o.team === team.id).map(o => o.row);
@@ -182,11 +182,20 @@ const Team = (() => {
     for (const o of st.queue) if (o.type === 'ach' && o.team === team.id) for (const r of o.rows) if (!earned[r.ach_id]) earned[r.ach_id] = r.earned_at;
     return { team, members: s.members, log: s.log || [], colors: s.colors || {}, at: s.at, ctx: { runs: rows.map(toRec), rep, earned } };
   }
+  // 実際に走った道（track）の列がまだサーバーにないとき（追加のSQLを流す前）は、列なしで読む
+  let noTrackCol = false;
+  const trackColMissing = e => /track/.test((e && e.message) || '') && /column|schema cache|PGRST204|42703/.test(((e && e.message) || '') + ((e && e.code) || ''));
+  async function runsWithTrack(id) {
+    const cols = 'id,author,author_name,with_users,pref_id,rec,created_at';
+    if (!noTrackCol) { try { return await q(sb.from('team_runs').select(cols + ',track').eq('team_id', id).limit(5000)); } catch (e) { if (!trackColMissing(e)) throw e; noTrackCol = true; } }
+    return q(sb.from('team_runs').select(cols).eq('team_id', id).limit(5000));
+  }
+  const thinTrack = t => thin(t, 2000).map(([lo, la]) => [+(+lo).toFixed(5), +(+la).toFixed(5)]);
   async function fetchTeam(id) {
     const [team, members, rws, rps, ach, log, cols] = await Promise.all([
       q(sb.from('teams').select('id,name,owner,invite_code').eq('id', id).maybeSingle()),
       q(sb.from('team_members').select('user_id,name,joined_at,left_at').eq('team_id', id).order('joined_at')),
-      q(sb.from('team_runs').select('id,author,author_name,with_users,pref_id,rec,created_at').eq('team_id', id).limit(5000)),
+      runsWithTrack(id),
       q(sb.from('team_reps').select('pref_id,run_id').eq('team_id', id)),
       q(sb.from('team_achievements').select('ach_id,earned_at').eq('team_id', id)),
       q(sb.from('team_rep_log').select('pref_id,run_id,by_name,at').eq('team_id', id).order('at', { ascending: false }).limit(300)),
@@ -219,7 +228,7 @@ const Team = (() => {
   async function reload(id, quiet) {
     if (!sb || !me) return;
     try {
-      const s = await fetchTeam(id); cachePut(id, s); markDown(false);
+      const s = await fetchTeam(id); cachePut(id, { ...s, runs: s.runs.map(({ track, ...x }) => x) }); markDown(false);   // 実際に走った道は端末に残さない
       const t = teams.findIndex(x => x.id === id); if (t >= 0) teams[t] = s.team;
       if (!view || view.team.id !== id) return;
       const keep = sel; view = build(s.team, s); Chat.runsChanged(view); loadRoutes(id);
@@ -441,6 +450,23 @@ const Team = (() => {
     return p;
   }
   function names(v, r) { return [r.author ? memberName(v, r.author) || r.author_name : r.author_name, ...(r.with_users || []).map(u => memberName(v, u)).filter(Boolean), ...(r.with_names || [])].filter(Boolean).join('・'); }
+  // 実際に走った道を見せる・隠す（入れられるのは描いた本人だけ。管理役は隠すことだけできる）
+  function trackBtn(v, r) {
+    if (!me || noTrackCol) return null;
+    const mine = r.author === me.id;
+    if (r.track && (mine || isOwner(v))) return btn('実際に走った道を隠す', () => setTrack(v, r, null), true);
+    if (!r.track && mine) {
+      const local = data.runs.find(x => x.id === r.id && Array.isArray(x.track) && x.track.length > 1);
+      if (local) return btn('実際に走った道をチームに見せる', () => setTrack(v, r, thinTrack(local.track)), true);
+    }
+    return null;
+  }
+  async function setTrack(v, r, track) {
+    const ok = await dialog('実際に走った道', track ? 'チームのメンバーに見せますか？' : 'チームから隠しますか？', track ? `「${v.team.name}」のメンバーに、地図の上の本当の場所が見えるようになります。` : 'チームのメンバーからは見えなくなります。あなたの個人の地図からは消えません。', null, [], null, track ? '見せる' : '隠す');
+    if (!ok || !needOnline()) return;
+    try { await q(sb.from('team_runs').update({ track }).eq('id', r.id)); r.track = track; toast(track ? '実際に走った道をチームに見せました' : '隠しました'); select(r.pref_id, r.id); reload(v.team.id, true); }
+    catch (e) { if (trackColMissing(e)) { noTrackCol = true; toast('サーバーの準備がまだです（管理者が追加の設定をすると使えます）', null, 5000); } else errToast(e); }
+  }
   function can(v, r) {
     const mine = !!me && r.author === me.id;
     return { edit: !!me && (mine || isOwner(v)), copy: !!me && (mine || (r.with_users || []).includes(me.id)) && !data.runs.some(x => x.id === r.id) };
@@ -502,13 +528,14 @@ const Team = (() => {
     box.textContent = ''; box.hidden = !view;
     $('withLabel').textContent = view ? 'チーム外で一緒に走った人（いれば。読点で区切る）' : '一緒に走った人（いれば。読点で区切る）';
     if (!view) return;
-    box.append(h('p', { className: 'msg', style: 'margin:0 0 6px' }, `チーム「${view.team.name}」の地図に入れます。チームに送るのは県の形にはめた軌跡と記録の数字だけで、実際に走った道は送りません。`));
+    box.append(h('p', { className: 'msg', style: 'margin:0 0 6px' }, `チーム「${view.team.name}」の地図に入れます。`));
     const others = view.members.filter(m => !m.left_at && (!me || m.user_id !== me.id));
     if (others.length) {
       const fs = h('fieldset'); fs.append(h('legend', {}, '一緒に走った人'));
       for (const m of others) { const l = h('label', { className: 'chk' }); l.append(h('input', { type: 'checkbox', name: 'with', value: m.user_id }), m.name); fs.append(l); }
       box.append(fs);
     }
+    const t = h('label', { className: 'chk' }); t.append(h('input', { type: 'checkbox', id: 'shareTrack', checked: true }), '実際に走った道もチームのメンバーに見せる（地図の上の本当の場所がわかります。あとから隠せます）'); box.append(t);
     const l = h('label', { className: 'chk' }); l.append(h('input', { type: 'checkbox', id: 'alsoMine', checked: true }), '自分の地図にも入れる'); box.append(l);
   }
   async function addRun(v, rec) {
@@ -516,7 +543,8 @@ const Team = (() => {
     const withIds = [...document.querySelectorAll('#teamOpts input[name=with]:checked')].map(x => x.value);
     const also = !$('alsoMine') || $('alsoMine').checked;
     const id = uuid();
-    const row = { id, team_id: v.team.id, author: me.id, author_name: me.name, with_users: withIds, pref_id: rec.pref_id, rec: strip(rec), created_at: new Date().toISOString() };
+    const share = !!$('shareTrack') && $('shareTrack').checked && Array.isArray(rec.track) && rec.track.length > 1;
+    const row = { id, team_id: v.team.id, author: me.id, author_name: me.name, with_users: withIds, pref_id: rec.pref_id, rec: strip(rec), track: share ? thinTrack(rec.track) : null, created_at: new Date().toISOString() };
     if (also) { data.runs.push({ ...rec, id }); data.rep[rec.pref_id] = id; data.sinceBackup = (data.sinceBackup || 0) + 1; save(); }
     st.queue.push({ type: 'add', team: v.team.id, row, rep: true }); persist();
     v.ctx.runs.push(toRec(row)); v.ctx.rep[row.pref_id] = id;
@@ -532,7 +560,7 @@ const Team = (() => {
   }
   async function copyToPersonal(r) {
     const { author, author_name, with_users, _at, ...rec } = r;
-    data.runs.push({ ...rec, track: null }); data.rep[rec.pref_id] = rec.id; save();
+    data.runs.push({ ...rec, track: Array.isArray(r.track) ? r.track : null }); data.rep[rec.pref_id] = rec.id; save();
     toast('自分の地図にも入れました（個人の地図に戻ると見られます）', null, 3500);
     select(r.pref_id);
   }
@@ -547,8 +575,10 @@ const Team = (() => {
         const o = st.queue[0];
         try {
           if (o.type === 'add') {
-            const { id, team_id, with_users, pref_id, rec } = o.row;
-            await q(sb.from('team_runs').upsert({ id, team_id, author: me.id, with_users, pref_id, rec }, { onConflict: 'id', ignoreDuplicates: true }));
+            const { id, team_id, with_users, pref_id, rec, track } = o.row;
+            const base = { id, team_id, author: me.id, with_users, pref_id, rec };
+            try { await q(sb.from('team_runs').upsert(track && !noTrackCol ? { ...base, track } : base, { onConflict: 'id', ignoreDuplicates: true })); }
+            catch (e) { if (!track || !trackColMissing(e)) throw e; noTrackCol = true; await q(sb.from('team_runs').upsert(base, { onConflict: 'id', ignoreDuplicates: true })); }
             if (o.rep) await q(sb.from('team_reps').upsert({ team_id: o.team, pref_id, run_id: id }, { onConflict: 'team_id,pref_id' }));
           } else if (o.type === 'ach') {
             await q(sb.from('team_achievements').upsert(o.rows, { onConflict: 'team_id,ach_id', ignoreDuplicates: true }));
@@ -899,7 +929,7 @@ const Team = (() => {
     const ul = h('ul', { className: 'plain' });
     [
       ['個人の地図', '記録はこの端末の中に保存されます。ログインして「写しを預ける」をオンにしているときだけ、実際に走った道を除いた記録（日付・距離・タイム・心拍・県の形にはめた軌跡・実績）をサーバーに預けます。読めるのは本人だけです。'],
-      ['チーム', 'チームに入れた記録（実際に走った道は除く）、表示名、参加しているチームを保存します。見られるのは、そのチームのメンバーだけです。'],
+      ['チーム', 'チームに入れた記録、表示名、参加しているチームを保存します。実際に走った道は、記録を入れるときに「見せる」を選んだときだけ入ります（あとから隠せます）。共有ルートも含めて、見られるのはそのチームのメンバーだけです。チームを抜けると、その人の実際に走った道と共有ルートは消えます。'],
       ['メールアドレス', 'ログインのためだけに保存します。ほかの人には見えません。'],
       ['消し方', '記録は「この記録を消す」、チームの記録は「チームを抜ける」で自分のピースごと消せます。預けた写しは、写しのチェックを外すと消えます。全部まとめて消すときは「アカウントを消す」です。'],
       ['保存先', 'Supabaseというサービスのサーバーです。'],
@@ -930,5 +960,5 @@ const Team = (() => {
     }
   }
 
-  return { routeMap, matchChanged, editWith, start, drawBar, addOptions, addRun, earned, byline, names, can, repLog, setRep, removeRun, moveRun, copyToPersonal, personalChanged, close, render };
+  return { trackBtn, routeMap, matchChanged, editWith, start, drawBar, addOptions, addRun, earned, byline, names, can, repLog, setRep, removeRun, moveRun, copyToPersonal, personalChanged, close, render };
 })();
