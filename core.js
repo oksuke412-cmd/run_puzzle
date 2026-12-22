@@ -307,6 +307,64 @@
     return out.sort((a, b) => a.score - b.score);
   }
 
+
+  // 一致率：はめた軌跡で囲んだ面と、県の本島の面がどれだけ重なるか（重なり ÷ 合わせた面積）。
+  // 形合わせは線どうしの近さで決めているので、ここでは面の重なりが最大になるように
+  // 拡大・回転・移動だけをもう一度合わせ直してから割合を出す。形は変えない。
+  function spans(poly, y) {               // 横線 y が多角形の内側にある区間（偶奇ルール）
+    const xs = [];
+    for (let i = 0, n = poly.length; i < n; i++) {
+      const a = poly[i], b = poly[(i + 1) % n];
+      if ((a[1] <= y) !== (b[1] <= y)) xs.push(a[0] + (y - a[1]) / (b[1] - a[1]) * (b[0] - a[0]));
+    }
+    xs.sort((p, q) => p - q);
+    return xs;
+  }
+  function overlap(A, B) {               // 区間の列どうしの重なりの長さ
+    let i = 0, j = 0, s = 0;
+    while (i + 1 < A.length && j + 1 < B.length) {
+      const lo = Math.max(A[i], B[j]), hi = Math.min(A[i + 1], B[j + 1]);
+      if (hi > lo) s += hi - lo;
+      if (A[i + 1] < B[j + 1]) i += 2; else j += 2;
+    }
+    return s;
+  }
+  const spanLen = X => { let s = 0; for (let i = 0; i + 1 < X.length; i += 2) s += X[i + 1] - X[i]; return s; };
+  function matchRate(fitted, pref) {
+    if (!fitted || fitted.length < 3) return 0;
+    const pf = prefFrame(pref);
+    let T = pf.T; if (T.length > 1200) T = resample(T, 1200);
+    let P = fitted.map(([lo, la]) => [(lo - pf.lon0) * pf.kx, (la - pf.lat0) * R_EARTH_KY]);
+    if (P.length > 500) P = resample(P, 500);
+    let ty0 = Infinity, ty1 = -Infinity, cx = 0, cy = 0;
+    for (const [, y] of T) { if (y < ty0) ty0 = y; if (y > ty1) ty1 = y; }
+    for (const [x, y] of P) { cx += x; cy += y; } cx /= P.length; cy /= P.length;
+    P = P.map(([x, y]) => [x - cx, y - cy]);
+    const dy = (ty1 - ty0) / 260, cache = new Map();
+    const tRow = k => { let v = cache.get(k); if (!v) { const xs = spans(T, ty0 + (k + 0.5) * dy); v = { xs, len: spanLen(xs) }; cache.set(k, v); } return v; };
+    let areaT = 0; for (let k = 0; k < 260; k++) areaT += tRow(k).len;
+    const iou = p => {
+      const [s, th, tx, ty] = p; if (s <= 0) return 0;
+      const c = Math.cos(th), sn = Math.sin(th);
+      const Q = P.map(([x, y]) => [s * (c * x - sn * y) + cx + tx, s * (sn * x + c * y) + cy + ty]);
+      let y0 = Infinity, y1 = -Infinity; for (const [, y] of Q) { if (y < y0) y0 = y; if (y > y1) y1 = y; }
+      let inter = 0, areaQ = 0;
+      for (let k = Math.floor((y0 - ty0) / dy); k <= Math.ceil((y1 - ty0) / dy); k++) {
+        const xs = spans(Q, ty0 + (k + 0.5) * dy); if (!xs.length) continue;
+        areaQ += spanLen(xs);
+        if (k >= 0 && k < 260) inter += overlap(xs, tRow(k).xs);
+      }
+      return inter / (areaT + areaQ - inter);
+    };
+    const W = Math.sqrt(areaT * dy) || 1;
+    let best = { x: [1, 0, 0, 0], fx: -iou([1, 0, 0, 0]) };
+    for (const [sf, rd] of [[1, 0], [0.95, 0], [1.05, 0], [1, 4], [1, -4]]) {
+      const r = nelderMead(p => -iou(p), [sf, rd * Math.PI / 180, 0, 0], [0.04, 0.04, W * 0.03, W * 0.03], 260);
+      if (r.fx < best.fx) best = r;
+    }
+    return Math.max(0, Math.min(100, Math.round(-best.fx * 100)));
+  }
+
   function fmtDur(sec) {
     if (sec == null) return '';
     sec = Math.round(sec); const h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), s = sec % 60;
@@ -317,6 +375,6 @@
     const p = Math.round(sec / (meters / 1000)); return Math.floor(p / 60) + ':' + String(p % 60).padStart(2, '0');
   }
 
-  const api = { parseFIT, parseGPX, parseTCX, parseFile, fitToPref, rankPrefs, fmtDur, fmtPace };
+  const api = { parseFIT, parseGPX, parseTCX, parseFile, fitToPref, rankPrefs, matchRate, fmtDur, fmtPace };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Core = api;
 })(typeof self !== 'undefined' ? self : this);

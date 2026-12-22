@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>チームパズルへの招待｜都道府県ランパズル</title>
+<meta name="robots" content="noindex">
+<meta property="og:type" content="website">
+<meta property="og:title" content="チームパズルへの招待｜都道府県ランパズル">
+<meta property="og:description" content="一緒に日本地図を埋めよう。走った軌跡で、県のピースをはめていくGPSアートの日本地図パズルです。">
+<meta property="og:image" content="https://oksuke412-cmd.github.io/run_puzzle/og_invite.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://oksuke412-cmd.github.io/run_puzzle/og_invite.png">
+<link rel="icon" href="icon-192.png">
+<style>body{margin:0;background:#0a2730;color:#fff;font:16px/1.6 "Hiragino Sans","Yu Gothic",sans-serif;display:flex;min-height:100vh;align-items:center;justify-content:center;text-align:center;padding:24px}a{color:#fff;background:#ff5a36;border-radius:999px;padding:12px 24px;font-weight:800;text-decoration:none;display:inline-block;margin-top:12px}</style>
+</head>
+<body>
+<!-- 招待リンク用の入り口。サムネイルを出すためだけのページで、すぐ本体に移る -->
+<div><p>チームパズルへの招待を開いています…</p><a id="go" href="./">開かないときはこちら</a></div>
+<script>
+(function () {
+  var c = (new URLSearchParams(location.search).get('join') || '').replace(/[^0-9a-f]/gi, '').slice(0, 12);
+  var to = './' + (c ? '?join=' + c : '');
+  document.getElementById('go').href = to;
+  location.replace(to);
+})();
+</script>
+</body>
+</html>

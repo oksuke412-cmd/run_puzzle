@@ -70,7 +70,7 @@ const Tut = (() => {
     view = { tutorial: true, team: { id: 'tutorial', name: '体験', owner: null }, members: [], log: [], ctx: { runs: [], rep: {}, earned: {} } };
     index(); saveSeen(new Set()); sel = null; refresh();
     $('openAdd').disabled = true;
-    const d = $('detail'); d.textContent = ''; d.append(h('p', { className: 'empty' }, '上の案内にしたがって、記録をはめてみてください。'));
+    emptyDetail('上の案内にしたがって、記録をはめてみてください。');
     step = 'intro'; ranked = fitted = null; panel().hidden = false; draw();
     openPanel(null); panel().scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
@@ -109,7 +109,7 @@ const Tut = (() => {
     const was = view && view.tutorial;
     panel().hidden = true; step = 'invite';
     $('openAdd').disabled = false;
-    if (was) { view = null; index(); sel = null; refresh(); const last = sorted(reps)[0]; if (last) select(last.pref_id); else { const d = $('detail'); d.textContent = ''; d.append(h('p', { className: 'empty' }, 'オレンジのピースをタップすると、軌跡と記録が出ます。')); } }
+    if (was) { view = null; index(); sel = null; refresh(); const last = sorted(reps)[0]; if (last) select(last.pref_id); else { emptyDetail('オレンジのピースをタップすると、軌跡と記録が出ます。'); } }
   }
   // 起動時：記録がまだなく、体験も終えていなければ、地図の上に誘いのカードを出す
   function boot() {

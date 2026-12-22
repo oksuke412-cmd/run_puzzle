@@ -8,6 +8,8 @@ self.onmessage = async (e) => {
       self.postMessage({ type: 'done', result });
     } else if (cmd === 'fit') {
       self.postMessage({ type: 'done', result: Core.fitToPref(points, pref, false) });
+    } else if (cmd === 'match') {
+      self.postMessage({ type: 'done', result: Core.matchRate(points, pref) });
     }
   } catch (err) {
     self.postMessage({ type: 'error', message: String(err && err.message || err) });

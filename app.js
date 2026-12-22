@@ -2,7 +2,7 @@
 const NS = 'http://www.w3.org/2000/svg';
 const DATA_KEY = 'prefpuzzle.data', OLD_KEY = 'prefpuzzle.runs.v1', SEEN = 'prefpuzzle.seen.v1', INST = 'prefpuzzle.install.closed';
 const DATA_VERSION = 3;
-const APP_VERSION = '2026-12-20e';   // 報告メールに入れる版
+const APP_VERSION = '2026-12-22a';   // 報告メールに入れる版
 const $ = id => document.getElementById(id);
 const REG = Ach.REG;
 const FONT = '"Zen Kaku Gothic New","Hiragino Sans","Yu Gothic",sans-serif';
@@ -127,13 +127,23 @@ const stats = r => [['距離', r.distance_km + ' km'], [r.moving ? 'タイム' :
 function ranksList(rank) { const ol = h('ol', { className: 'ranks' }); (rank || []).slice(0, 3).forEach((x, i) => ol.append(h('li', {}, `${i + 1}位 ${x.name}`))); return ol; }
 
 // ---------- 県の詳細（同じ県の記録を横スクロールで見られる） ----------
+function emptyDetail(text) { const d = $('detail'); d.textContent = ''; const box = h('div', { className: 'dbox' }); box.append(h('p', { className: 'empty' }, text)); d.append(box); }
+function closeDetail() {
+  sel = null; document.querySelectorAll('#map .p.sel').forEach(p => p.classList.remove('sel'));
+  emptyDetail('オレンジのピースをタップすると、軌跡と記録が出ます。');
+}
 function select(id, runId) {
   sel = id;
   document.querySelectorAll('#map .p').forEach(p => p.classList.toggle('sel', +p.dataset.id === id));
   const pr = prefOf(id), rep = byPref.get(id), d = $('detail'); d.textContent = '';
-  const head = h('div', { className: 'head' }); head.append(h('h2', {}, pr.name), h('span', { className: 'stars', title: '形の難しさ' }, stars(pr.diff || 3)));
-  d.append(head);
-  if (!rep) { d.append(h('p', { className: 'sub' }, `まだのピースです。形の難しさは★${pr.diff || 3}。「＋ 記録を追加」から埋められます。`)); return; }
+  if (!rep) {
+    const box = h('div', { className: 'dbox' }), head = h('div', { className: 'head' });
+    head.append(h('h2', {}, pr.name), h('span', { className: 'stars', title: '形の難しさ' }, stars(pr.diff || 3)));
+    const x = h('button', { type: 'button', className: 'cx', ariaLabel: '閉じる' }, '×'); x.addEventListener('click', closeDetail);
+    box.style.position = 'relative';
+    box.append(x, head, h('p', { className: 'sub' }, `まだのピースです。形の難しさは★${pr.diff || 3}。「＋ 記録を追加」から埋められます。`));
+    d.append(box); return;
+  }
   const list = [rep, ...sorted(runs().filter(r => r.pref_id === id && r !== rep))];
   const hist = h('div', { className: 'hist' });
   for (const r of list) hist.append(runCard(r, pr, r === rep));
@@ -141,10 +151,10 @@ function select(id, runId) {
   if (list.length > 1) {
     const nav = h('div', { className: 'hnav' });
     const prev = h('button', { type: 'button', className: 'sub', id: 'hPrev', ariaLabel: '前の記録' }, '‹'), next = h('button', { type: 'button', className: 'sub', id: 'hNext', ariaLabel: '次の記録' }, '›');
-    const pos = h('span', { className: 'note' }, `1 / ${list.length}　横にスクロールすると、この県の記録が全部見られます`);
+    const pos = h('span', { className: 'note' }, `1 / ${list.length}　（横にスワイプでも切り替え）`);
     const go = k => { const w = hist.clientWidth + 16; hist.scrollTo({ left: Math.max(0, Math.min(list.length - 1, Math.round(hist.scrollLeft / w) + k)) * w, behavior: 'smooth' }); };
     prev.addEventListener('click', () => go(-1)); next.addEventListener('click', () => go(1));
-    hist.addEventListener('scroll', () => { pos.textContent = `${Math.round(hist.scrollLeft / (hist.clientWidth + 16)) + 1} / ${list.length}`; }, { passive: true });
+    hist.addEventListener('scroll', () => { pos.textContent = `${Math.round(hist.scrollLeft / (hist.clientWidth + 16)) + 1} / ${list.length}　（横にスワイプでも切り替え）`; }, { passive: true });
     hist.addEventListener('keydown', e => { if (e.key === 'ArrowLeft') go(-1); if (e.key === 'ArrowRight') go(1); });
     hist.tabIndex = 0;
     nav.append(prev, next, pos); d.append(nav);
@@ -153,10 +163,53 @@ function select(id, runId) {
   if (innerWidth < 860) d.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 }
 
+// ---------- 一致率（はめた軌跡の面と県の面の重なり） ----------
+// 計算は別スレッドで1件ずつ。結果は端末に覚えておく（記録・県・形が同じなら同じ値）
+const MATCH = 'prefpuzzle.match';
+let matchMem = {}; try { matchMem = JSON.parse(localStorage.getItem(MATCH) || '{}'); } catch (e) {}
+const mkey = r => `${r.id}|${r.pref_id}|${(r.fitted || []).length}|${(r.fitted && r.fitted[0] || []).join(',')}`;
+const matchQ = [], matchWait = new Set();
+let matchBusy = false;
+function matchOf(r) {
+  const k = mkey(r);
+  if (k in matchMem) return matchMem[k];
+  if (!matchWait.has(k)) { matchWait.add(k); matchQ.push(r); pumpMatch(); }
+  return null;
+}
+async function pumpMatch() {
+  if (matchBusy) return; matchBusy = true;
+  while (matchQ.length) {
+    const r = matchQ.shift(), k = mkey(r), pr = prefOf(r.pref_id);
+    let v = 0;
+    try { v = pr ? await work({ cmd: 'match', points: r.fitted, pref: pr }) : 0; } catch (e) { v = 0; }
+    matchMem[k] = v; matchWait.delete(k);
+    const keys = Object.keys(matchMem); if (keys.length > 3000) keys.slice(0, keys.length - 3000).forEach(x => delete matchMem[x]);
+    try { localStorage.setItem(MATCH, JSON.stringify(matchMem)); } catch (e) {}
+    document.querySelectorAll('article.rcard').forEach(a => { if (a.dataset.mk === k) paintMatch(a, v); });
+    if (typeof Team !== 'undefined') Team.matchChanged();
+  }
+  matchBusy = false;
+}
+// 80%以上で虹色の数字、88%以上でホログラム、94%以上で GOLD のリボン（仮の基準）
+const TIER = [80, 88, 94];
+function paintMatch(a, v) {
+  const pct = a.querySelector('.pct'), bar = a.querySelector('.mbar i');
+  if (!pct) return;
+  if (v == null) { pct.className = 'pct wait'; pct.textContent = '計算中…'; bar.style.width = '0'; return; }
+  pct.className = 'pct' + (v >= TIER[0] ? ' rb' : ''); pct.textContent = v + '%';
+  bar.className = v >= TIER[0] ? 'rb' : ''; requestAnimationFrame(() => { bar.style.width = v + '%'; });
+  a.classList.toggle('holo', v >= TIER[1]); a.classList.toggle('gold', v >= TIER[2]);
+  let rib = a.querySelector('.rib');
+  if (v >= TIER[2] && !rib) { rib = h('span', { className: 'rib' }, 'GOLD'); rib.setAttribute('aria-hidden', 'true'); a.prepend(rib); }
+  if (v < TIER[2] && rib) rib.remove();
+}
+
 function runCard(r, pr, isRep) {
-  const a = h('article');
+  const a = h('article', { className: 'rcard' }); a.dataset.mk = mkey(r);
+  const x = h('button', { type: 'button', className: 'cx', ariaLabel: 'カードを閉じる' }, '×'); x.addEventListener('click', closeDetail);
+  const head = h('div', { className: 'head' }); head.append(h('h2', {}, pr.name), h('span', { className: 'stars', title: '形の難しさ' }, stars(pr.diff || 3)));
   const sub = h('p', { className: 'sub' }, `${r.date}　${r.title}`); if (isRep) sub.append(h('span', { className: 'rep' }, '代表'));
-  a.append(sub);
+  a.append(x, head, sub);
   const m = h('div', { className: 'minis' });
   m.append(fig(miniSvg(pr.polys.flat(), r.fitted, 10, 0), '県の形にはめた軌跡'));
   if (r.track) m.append(fig(miniSvg([], r.track, 14, 1), '実際に走った道'));
@@ -170,22 +223,25 @@ function runCard(r, pr, isRep) {
   const dl = h('dl', { className: 'stats' });
   for (const [k, v] of stats(r)) { const w = h('div'); w.append(h('dt', {}, k), h('dd', {}, v)); dl.append(w); }
   a.append(dl);
-  if (r.rank && r.rank.length) { a.append(h('p', { className: 'fitnote', style: 'margin-bottom:0' }, 'この絵の県判定')); a.append(ranksList(r.rank)); }
+  const mr = h('div', { className: 'mrow' }); mr.append(h('span', {}, '一致率（重なった面積の割合）'), h('span', { className: 'pct' }));
+  const mb = h('div', { className: 'mbar' }); mb.append(h('i'));
+  a.append(mr, mb);
+  if (r.rank && r.rank.length) a.append(ranksList(r.rank));
   a.append(h('p', { className: 'fitnote' }, `実際の約${Math.round(r.fit.scale)}倍に拡大し、${Math.abs(r.fit.rotation_deg).toFixed(1)}°${r.fit.rotation_deg >= 0 ? '左' : '右'}に回して重ねています。海岸線とのずれは平均${(+r.fit.error_km).toFixed(1)} km。`));
+  paintMatch(a, matchOf(r));
   if (view && view.tutorial) return a;   // 体験中は操作ボタンを出さない
-  const row = h('div', { className: 'row' }), can = view ? Team.can(view, r) : { edit: true };
-  if (!isRep) { const b = h('button', { type: 'button' }, 'この記録を代表にする'); b.addEventListener('click', () => view ? Team.setRep(view, pr.id, r.id) : (data.rep[pr.id] = r.id, save(), index(), refresh(), select(pr.id), toast('代表を切り替えました'))); row.append(b); }
-  const img = h('button', { type: 'button', className: isRep ? '' : 'sub' }, '記念画像を保存');
+  const can = view ? Team.can(view, r) : { edit: true };
+  const img = h('button', { type: 'button', className: 'cbtn' }, '記念画像を保存');
   img.addEventListener('click', () => saveImage(pieceCard(r, pr), `ランパズル_${pr.name}_${r.date}.png`));
-  row.append(img);
-  if (can.copy) { const b = h('button', { type: 'button', className: 'sub' }, '自分の地図にも入れる'); b.addEventListener('click', () => Team.copyToPersonal(r)); row.append(b); }
-  if (can.edit) { const w = h('button', { type: 'button', className: 'sub' }, '一緒に走った人を直す'); w.addEventListener('click', () => editWith(r)); row.append(w); }
+  a.append(img);
+  if (!isRep) { const b = h('button', { type: 'button', className: 'cbtn sub' }, 'この記録を代表にする'); b.addEventListener('click', () => view ? Team.setRep(view, pr.id, r.id) : (data.rep[pr.id] = r.id, save(), index(), refresh(), select(pr.id), toast('代表を切り替えました'))); a.append(b); }
+  if (can.copy) { const b = h('button', { type: 'button', className: 'cbtn sub' }, '自分の地図にも入れる'); b.addEventListener('click', () => Team.copyToPersonal(r)); a.append(b); }
   if (can.edit) {
-    const mv = h('button', { type: 'button', className: 'sub' }, '別の県に付け替える'); mv.addEventListener('click', () => moveRun(r));
-    const del = h('button', { type: 'button', className: 'sub' }, 'この記録を消す'); del.addEventListener('click', () => view ? Team.removeRun(view, r) : removeRun(r));
-    row.append(mv, del);
+    const ib = (ico, label, fn, cls) => { const b = h('button', { type: 'button', className: cls || '' }); const ic = h('i', {}, ico); ic.setAttribute('aria-hidden', 'true'); b.append(ic, label); b.addEventListener('click', fn); return b; };
+    const row = h('div', { className: 'cacts' });
+    row.append(ib('👥', '一緒に走った人', () => editWith(r)), ib('⇄', '別の県に付け替え', () => moveRun(r)), ib('🗑', 'この記録を消す', () => view ? Team.removeRun(view, r) : removeRun(r), 'del'));
+    a.append(row);
   }
-  a.append(row);
   if (view && isRep) a.append(Team.repLog(view, pr.id));
   return a;
 }
@@ -244,7 +300,26 @@ async function moveRun(r) {
   await celebrate(newlyUnlocked(), 'run', r);
 }
 
+// ---------- 折りたたみ（開いているかどうかは端末に覚えておく） ----------
+const FOLD = 'prefpuzzle.fold';
+let folds = {}; try { folds = JSON.parse(localStorage.getItem(FOLD) || '{}'); } catch (e) {}
+const foldHooks = {};
+function setFold(id, on, keep) {
+  const head = $(id + 'Head'), body = $(id + 'Body'); if (!head || !body) return;
+  body.hidden = !on; head.setAttribute('aria-expanded', String(on));
+  head.querySelector('.t').textContent = on ? 'とじる ▴' : 'ひらく ▾';
+  if (!keep) { folds[id] = on; try { localStorage.setItem(FOLD, JSON.stringify(folds)); } catch (e) {} }
+  if (on && foldHooks[id]) foldHooks[id]();
+}
+const isOpen = id => !!$(id + 'Body') && !$(id + 'Body').hidden;
+for (const id of ['chat', 'rank', 'routes', 'pieces', 'ach', 'hall']) {
+  const head = $(id + 'Head'); if (!head) continue;
+  head.addEventListener('click', () => setFold(id, !isOpen(id)));
+  setFold(id, !!folds[id], true);
+}
+
 function drawChips() {
+  $('piecesN').textContent = `${byPref.size} / 47`;
   const root = $('regions'); root.textContent = '';
   REG.forEach(([name, ids], i) => {
     const s = h('div', { className: 'reg' + (unlocked.has('reg' + i) ? ' gold' : '') }); s.append(h('h3', {}, name));
@@ -259,33 +334,43 @@ function drawChips() {
   });
 }
 
+let achTab = 'goal';
 function drawAch() {
   const n = unlocked.size, N = Ach.DEFS.length;
-  $('achTitle').textContent = `${view ? (view.tutorial ? '体験の実績' : 'チームの実績') : '実績'}　${n} / ${N}`;
-  const sec = Ach.DEFS.filter(d => d.cat === 'secret'), secOn = sec.filter(d => unlocked.has(d.id)).length;
-  $('achLead').textContent = `隠し実績は ${secOn} / ${sec.length}。条件は達成するまでひみつです。`;
+  $('achTitle').textContent = view ? (view.tutorial ? '体験の実績' : 'チームの実績') : '実績';
+  $('achN').textContent = `${n} / ${N}`;
+  $('achBar').style.width = (100 * n / N) + '%';
+  const recent = [...unlocked.entries()].sort((a, b) => (b[1] || '').localeCompare(a[1] || '')).slice(0, 3).map(([id]) => Ach.DEFS.find(d => d.id === id)).filter(Boolean);
+  const rc = $('achRecent'); rc.textContent = '';
+  if (recent.length) { rc.append('最近：'); recent.forEach((d, i) => { if (i) rc.append('・'); rc.append(h('b', {}, d.name)); }); }
+  else rc.textContent = 'まだ実績はありません。最初のピースをはめると、1つ目が取れます。';
+  const tabs = $('achTabs'); tabs.textContent = '';
+  for (const [cat, title] of [['goal', '目標'], ['secret', '隠し'], ['dist', '距離']]) {
+    const ds = Ach.DEFS.filter(x => x.cat === cat), on = ds.filter(d => unlocked.has(d.id)).length;
+    const b = h('button', { type: 'button' }, `${title} ${on}/${ds.length}`); b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', String(cat === achTab));
+    b.addEventListener('click', () => { achTab = cat; drawAch(); });
+    tabs.append(b);
+  }
+  $('achLead').textContent = achTab === 'secret' ? '隠し実績の条件は、達成するまでひみつです。' : '押すと、取り方と達成した日が出ます。';
   const root = $('achList'); root.textContent = '';
-  for (const [cat, title] of [['goal', '目標'], ['secret', '隠し実績'], ['dist', '描いた距離']]) {
-    root.append(h('h3', {}, title));
-    const g = h('div', { className: 'cards' });
-    for (const d of Ach.DEFS.filter(x => x.cat === cat)) {
-      const on = unlocked.has(d.id), hide = !on && cat === 'secret';
-      const c = h('div', { className: 'card' + (on ? ' on' : '') + (hide ? ' q' : '') });
-      c.append(h('b', {}, hide ? '？？？' : d.name), h('span', {}, hide ? '条件はひみつ' : d.hint), ...(on ? [h('span', {}, unlocked.get(d.id) + ' 達成')] : []));
-      g.append(c);
-    }
-    root.append(g);
+  for (const d of Ach.DEFS.filter(x => x.cat === achTab)) {
+    const on = unlocked.has(d.id), hide = !on && d.cat === 'secret';
+    const c = h('button', { type: 'button', className: on ? 'got' : hide ? 'q' : '' }, hide ? '？？？' : d.name);
+    c.addEventListener('click', () => toast(hide ? '条件はひみつです' : `${d.name}：${d.hint}${on ? `（${unlocked.get(d.id)} 達成）` : ''}`, null, 3500));
+    root.append(c);
   }
   $('certRow').hidden = !unlocked.has('n47');
 }
 
 function drawHall() {
   const root = $('hallList'); root.textContent = '';
+  let sum = '';
   for (const [k, r, f] of Ach.hall(runs())) {
     const li = h('li'); li.append(h('span', {}, k));
-    if (r) li.append(h('b', {}, f(r)), h('i', {}, `${r.pref}　${r.date}`)); else li.append(h('b', {}, '–'));
+    if (r) { li.append(h('b', {}, f(r)), h('i', {}, `${r.pref}　${r.date}`)); if (!sum) sum = `${k} ${f(r)} ほか`; } else li.append(h('b', {}, '–'));
     root.append(li);
   }
+  $('hallSum').textContent = sum || 'まだ記録がありません';
 }
 
 function refresh() {
@@ -439,6 +524,8 @@ function pieceCard(r, pr) {
   g.fillStyle = C.bg; g.fillRect(0, 0, 1080, 1350);
   text(g, pr.name, 72, 150, 104, 900, C.ink);
   text(g, `${r.date}　${r.title}`, 76, 215, 34, 500, C.soft);
+  const mv = matchMem[mkey(r)];
+  if (mv != null) { text(g, '一致率', 1008, 95, 28, 500, C.soft, 'right'); text(g, mv + '%', 1008, 170, 72, 900, mv >= TIER[0] ? acc : C.ink, 'right'); }
   g.fillStyle = '#ffffff'; g.beginPath(); if (g.roundRect) g.roundRect(60, 260, 960, 640, 28); else g.rect(60, 260, 960, 640); g.fill();
   const rings = pr.polys.flat();
   if (r.track) {
@@ -519,7 +606,7 @@ function work(msg, onProgress) {
     try { w = new Worker('worker.js'); } catch (e) { w = null; }
     if (!w) {
       if (msg.cmd === 'rank') Core.rankPrefs(msg.points, msg.prefs, onProgress).then(resolve, reject);
-      else setTimeout(() => { try { resolve(Core.fitToPref(msg.points, msg.pref, false)); } catch (e) { reject(e); } }, 30);
+      else setTimeout(() => { try { resolve(msg.cmd === 'match' ? Core.matchRate(msg.points, msg.pref) : Core.fitToPref(msg.points, msg.pref, false)); } catch (e) { reject(e); } }, 30);
       return;
     }
     w.onmessage = e => {
@@ -634,6 +721,8 @@ $('openMenu').addEventListener('click', () => openPanel($('menu').hidden ? 'menu
 $('mBackup').addEventListener('click', () => { openPanel(null); $('backup').scrollIntoView({ behavior: 'smooth' }); });
 $('mProgress').addEventListener('click', () => saveImage(progressImage(), `ランパズル_途中経過_${ymd(Date.now())}.png`));
 $('mInstall').addEventListener('click', () => { openPanel(null); showInstall(true); $('install').scrollIntoView({ behavior: 'smooth' }); });
+$('mInstallTop').addEventListener('click', () => $('mInstall').click());
+$('mInstallTop').hidden = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 $('mDraft').addEventListener('click', () => { resetDraft(); openPanel('draft'); });
 $('dClose').addEventListener('click', () => { djob++; openPanel(null); });
 
@@ -644,7 +733,15 @@ $('dFile').addEventListener('change', async () => {
   const f = $('dFile').files[0]; if (!f) return;
   const my = ++djob; $('dPrev').textContent = ''; $('dRanks').hidden = true; $('dPickRow').hidden = true;
   try { dParsed = await readTrack(f); } catch (e) { $('dMsg').textContent = e.message || 'ファイルを読めませんでした'; return; }
-  $('dMsg').textContent = `${(dParsed.distance / 1000).toFixed(2)} km のコースを読み込みました。調べています…`;
+  await runDraft(my, `${(dParsed.distance / 1000).toFixed(2)} km のコースを読み込みました。調べています…`);
+});
+// 共有ルートなど、読み込み済みの点からも試せるようにする
+async function draftPoints(points, km, name) {
+  resetDraft(); openPanel('draft'); dParsed = { points, distance: km * 1000 };
+  await runDraft(++djob, `「${name}」（${km} km）を調べています…`);
+}
+async function runDraft(my, note) {
+  $('dMsg').textContent = note;
   let rank;
   try { rank = await work({ cmd: 'rank', points: dParsed.points, prefs }, (i, n) => { if (my === djob) { $('dProgRow').hidden = false; $('dProg').style.width = (100 * i / n) + '%'; $('dProgTxt').textContent = `${i} / ${n} 県`; } }); }
   catch (e) { $('dMsg').textContent = '判定に失敗しました'; return; }
@@ -658,7 +755,7 @@ $('dFile').addEventListener('change', async () => {
   const s = $('dPref'); s.textContent = ''; prefs.forEach(p => s.append(h('option', { value: p.id }, p.name))); s.value = String(top.id);
   $('dPickRow').hidden = false;
   draftFit(top.id);
-});
+}
 $('dPref').addEventListener('change', () => draftFit(+$('dPref').value));
 async function draftFit(id) {
   const pr = prefOf(id), my = ++djob; $('dPrev').textContent = '';

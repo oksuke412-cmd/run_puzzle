@@ -14,7 +14,7 @@ const Team = (() => {
     too_many_teams: '参加できるチームは1人5つまでです。', team_full: 'このチームは10人で満員です。',
     bad_code: '招待コードが見つかりません。作り直された可能性があるので、新しいリンクをもらってください。',
     transfer_first: 'チームを作った人は、先に管理役をほかのメンバーに渡してください。', not_owner: 'チームを作った人だけができる操作です。',
-    not_member: 'このチームのメンバーではなくなっています。', bad_name: '名前の長さを確かめてください（表示名は20文字、チーム名は30文字まで）。',
+    not_member: 'このチームのメンバーではなくなっています。', bad_name: '名前の長さを確かめてください（表示名は20文字、チーム名は30文字まで）。', too_many_routes: '共有ルートは1チーム100本までです。古いものを消してから共有してください。',
   };
   let st = { queue: [], copy: true };
   try { st = { ...st, ...JSON.parse(localStorage.getItem(ST) || '{}') }; } catch (e) {}
@@ -61,7 +61,12 @@ const Team = (() => {
   const clearCaches = () => { try { Object.keys(localStorage).filter(k => k.startsWith(CACHE) || k.startsWith(SEEN + '.team.')).forEach(k => localStorage.removeItem(k)); } catch (e) {} };
   const memberName = (v, uid) => { const m = v.members.find(x => x.user_id === uid); return m ? m.name + (m.left_at ? '（元メンバー）' : '') : null; };
   const isOwner = v => !!me && v.team.owner === me.id;
-  const inviteLink = code => location.origin + location.pathname + '?join=' + code;
+  // 名前の色（8色から本人が選ぶ。選んでいない人は、人ごとに決まった色）
+  const COLORS = ['#ff5a36', '#3b7d8c', '#e8a800', '#3fb98b', '#4b8bff', '#a35bd6', '#e0569b', '#7a8a3a'];
+  const colorIdx = (v, uid) => { const c = v && v.colors && v.colors[uid]; if (c != null) return c; let x = 0; for (const ch of String(uid || '')) x = (x * 31 + ch.charCodeAt(0)) >>> 0; return x % COLORS.length; };
+  const colorOf = (v, uid) => COLORS[colorIdx(v, uid)];
+  const avatar = (v, uid, name) => { const a = h('span', { className: 'av' }, (name || '？').slice(0, 1)); a.style.background = colorOf(v, uid); return a; };
+  const inviteLink = code => location.origin + location.pathname.replace(/[^/]*$/, '') + 'join.html?join=' + code;   // 招待用のサムネイルを出すページを通る
   const field = (id, label, attrs) => { const w = h('div', { className: 'row' }); w.append(h('label', { htmlFor: id }, label), h('input', { id, ...attrs })); return w; };
   const btn = (label, fn, sub) => { const b = h('button', { type: 'button', className: sub ? 'sub' : '' }, label); b.addEventListener('click', fn); return b; };
   const choose = (id, opts) => { const s = h('select', { id }); opts.forEach(([v, t]) => s.append(h('option', { value: v }, t))); return s; };
@@ -74,9 +79,9 @@ const Team = (() => {
     function show(on) { const s = $('chat'); if (s) s.hidden = !on; }
     function unread() { if (!tid || !me) return 0; const seen = (st.chatSeen || {})[tid] || 0; return msgs.filter(m => m.id > seen && m.author !== me.id).length; }
     function markSeen() {
-      if (!tid || !msgs.length) return;
+      if (!tid || !msgs.length || !isOpen('chat')) return;
       st.chatSeen = st.chatSeen || {}; const mx = Math.max(...msgs.map(m => m.id));
-      if ((st.chatSeen[tid] || 0) < mx) { st.chatSeen[tid] = mx; persist(); drawBar(); }
+      if ((st.chatSeen[tid] || 0) < mx) { st.chatSeen[tid] = mx; persist(); drawBar(); summary(); }
     }
     async function load() {
       if (!sb || !me || !tid) return;
@@ -107,7 +112,14 @@ const Team = (() => {
       clearInterval(poll); poll = null; tid = null; msgs = []; visible = false;
       if (obs) { obs.disconnect(); obs = null; }
     }
+    function summary() {
+      const n = unread(), b = $('chatBadge'), sm = $('chatSum'); if (!b) return;
+      b.hidden = !n; b.textContent = `新着 ${n > 99 ? '99+' : n}`;
+      const last = msgs[msgs.length - 1];
+      sm.textContent = last ? `${last.author_name || '元メンバー'}「${last.body.replace(/\s+/g, ' ').slice(0, 40)}」` : 'まだ発言はありません';
+    }
     function draw() {
+      summary();
       const ul = $('chatList'); if (!ul) return;
       const atEnd = ul.scrollHeight - ul.scrollTop - ul.clientHeight < 40;
       ul.textContent = '';
@@ -120,7 +132,8 @@ const Team = (() => {
         if (x.ev) { ul.append(h('li', { className: 'ev' }, `${t2(x.at)}　${x.r.author_name || '元メンバー'}さんが${x.r.pref}のピースをはめました（${x.r.distance_km} km）`)); continue; }
         const m = x.m, mine = me && m.author === me.id;
         const li = h('li', { className: 'msg' + (mine ? ' mine' : '') });
-        const head = h('div', { className: 'mh' }); head.append(h('b', {}, m.author_name || '元メンバー'), h('span', {}, t2(m.created_at)));
+        const nm = h('b', {}, m.author_name || '元メンバー'); if (m.author) nm.style.color = colorOf(view, m.author);
+        const head = h('div', { className: 'mh' }); head.append(nm, h('span', {}, t2(m.created_at)));
         if (mine || isOwner(view)) { const d = h('button', { type: 'button', className: 'mdel', ariaLabel: 'この発言を消す' }, '消す'); d.addEventListener('click', () => remove(m)); head.append(d); }
         li.append(head, h('p', {}, m.body));
         ul.append(li);
@@ -148,10 +161,12 @@ const Team = (() => {
       try { await q(sb.from('team_messages').delete().eq('id', m.id)); msgs = msgs.filter(x => x.id !== m.id); draw(); } catch (e) { errToast(e); }
     }
     function bind() {
+      foldHooks.chat = () => { markSeen(); summary(); const ul = $('chatList'); requestAnimationFrame(() => { ul.scrollTop = ul.scrollHeight; }); };
       $('chatSend').addEventListener('click', send);
       $('chatIn').addEventListener('keydown', e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); send(); } });
     }
-    return { show, unread, open, leave, runsChanged: () => draw(), bind, reload: load };
+    const markSeenWrap = () => { markSeen(); summary(); };
+    return { show, unread, open, leave, runsChanged: () => draw(), bind, reload: load, markSeen: markSeenWrap };
   })();
 
   // ---------- サーバーの記録 → アプリの記録 ----------
@@ -165,19 +180,21 @@ const Team = (() => {
     const rep = {}; for (const x of s.reps) rep[x.pref_id] = x.run_id; for (const p of pend) rep[p.pref_id] = p.id;
     const earned = {}; for (const a of s.ach) earned[a.ach_id] = a.earned_at;
     for (const o of st.queue) if (o.type === 'ach' && o.team === team.id) for (const r of o.rows) if (!earned[r.ach_id]) earned[r.ach_id] = r.earned_at;
-    return { team, members: s.members, log: s.log || [], at: s.at, ctx: { runs: rows.map(toRec), rep, earned } };
+    return { team, members: s.members, log: s.log || [], colors: s.colors || {}, at: s.at, ctx: { runs: rows.map(toRec), rep, earned } };
   }
   async function fetchTeam(id) {
-    const [team, members, rws, rps, ach, log] = await Promise.all([
+    const [team, members, rws, rps, ach, log, cols] = await Promise.all([
       q(sb.from('teams').select('id,name,owner,invite_code').eq('id', id).maybeSingle()),
       q(sb.from('team_members').select('user_id,name,joined_at,left_at').eq('team_id', id).order('joined_at')),
       q(sb.from('team_runs').select('id,author,author_name,with_users,pref_id,rec,created_at').eq('team_id', id).limit(5000)),
       q(sb.from('team_reps').select('pref_id,run_id').eq('team_id', id)),
       q(sb.from('team_achievements').select('ach_id,earned_at').eq('team_id', id)),
       q(sb.from('team_rep_log').select('pref_id,run_id,by_name,at').eq('team_id', id).order('at', { ascending: false }).limit(300)),
+      q(sb.from('profiles').select('id,color').limit(1000)).catch(() => []),
     ]);
     if (!team) { const e = new Error('not_member'); throw e; }
-    return { team, members, runs: rws, reps: rps, ach, log, at: Date.now() };
+    const colors = {}; for (const p of cols || []) if (p.color != null) colors[p.id] = p.color;
+    return { team, members, runs: rws, reps: rps, ach, log, colors, at: Date.now() };
   }
 
   // ---------- チームを開く・閉じる ----------
@@ -189,6 +206,7 @@ const Team = (() => {
     st.last = id; persist();
     // この端末で初めて開くチームは、サーバーから読んだあとに「見た」ことにする（参加した直後にお祝いが山ほど出ないように）
     index(); if (c && !loadSeen()) saveSeen(new Set(unlocked.keys()));
+    routes = null; routesOf = null; routesErr = '';
     sel = null; refresh(); showLatest(); openPanel(null); Chat.open(view);
     window.scrollTo({ top: 0, behavior: 'smooth' });
     await reload(id, false);
@@ -196,7 +214,7 @@ const Team = (() => {
   function showLatest() {
     const last = sorted(reps)[0];
     if (last) select(last.pref_id);
-    else { const d = $('detail'); d.textContent = ''; d.append(h('p', { className: 'empty' }, view ? `チーム「${view.team.name}」には、まだピースがありません。「＋ 記録を追加」から最初の1枚をはめてください。` : 'オレンジのピースをタップすると、軌跡と記録が出ます。')); }
+    else { emptyDetail(view ? `チーム「${view.team.name}」には、まだピースがありません。「＋ 記録を追加」から最初の1枚をはめてください。` : 'オレンジのピースをタップすると、軌跡と記録が出ます。'); }
   }
   async function reload(id, quiet) {
     if (!sb || !me) return;
@@ -204,7 +222,7 @@ const Team = (() => {
       const s = await fetchTeam(id); cachePut(id, s); markDown(false);
       const t = teams.findIndex(x => x.id === id); if (t >= 0) teams[t] = s.team;
       if (!view || view.team.id !== id) return;
-      const keep = sel; view = build(s.team, s); Chat.runsChanged(view);
+      const keep = sel; view = build(s.team, s); Chat.runsChanged(view); loadRoutes(id);
       const first = !loadSeen(); index(); refresh();
       if (keep && byPref.has(keep)) select(keep); else showLatest();
       if (first) saveSeen(new Set(unlocked.keys()));
@@ -212,6 +230,7 @@ const Team = (() => {
     } catch (e) {
       if (e.message === 'not_member') { toast('このチームのメンバーではなくなりました'); teams = teams.filter(x => x.id !== id); try { localStorage.removeItem(CACHE + id); } catch (er) {} if (view && view.team.id === id) close(); return; }
       if (!quiet) { if (e.net || offline()) toast('サーバーにつながらないので、最後に見た内容を出しています', null, 4000); else errToast(e); }
+      if (!routes) { routesErr = 'net'; drawRoutes(); }
       if (e.net) markDown(true);
     }
   }
@@ -220,10 +239,119 @@ const Team = (() => {
     const fresh = newlyUnlocked(); if (fresh.length) celebrate(fresh, 'import');
   }
 
+  // ---------- ランキング（記録を描いた人で数える。一緒に走った人は数えない） ----------
+  const RANKS = [['km', '走行距離'], ['pieces', 'はめたピース'], ['prefs', '描いた県'], ['match', '一致率']];
+  let rankTab = 'km', rankT = null;
+  function people(v) {
+    const ps = new Map();
+    for (const m of v.members) ps.set(m.user_id, { uid: m.user_id, name: m.name, former: !!m.left_at, runs: [], pieces: 0 });
+    const keyOf = r => r.author || 'n:' + (r.author_name || '');
+    for (const r of v.ctx.runs) { const k = keyOf(r); if (!ps.has(k)) ps.set(k, { uid: r.author, name: r.author_name || '不明', former: true, runs: [], pieces: 0 }); ps.get(k).runs.push(r); }
+    for (const r of reps) { const p = ps.get(keyOf(r)); if (p) p.pieces++; }
+    return [...ps.values()].filter(p => !p.former || p.runs.length);
+  }
+  function drawRank() {
+    const v = view; if (!v || v.tutorial || !$('rankList')) return;
+    let wait = 0;
+    const val = p => {
+      if (rankTab === 'km') return { n: Ach.total(p.runs), t: Ach.total(p.runs).toFixed(1), u: 'km' };
+      if (rankTab === 'pieces') return { n: p.pieces, t: String(p.pieces), u: 'ピース' };
+      if (rankTab === 'prefs') { const n = new Set(p.runs.map(r => r.pref_id)).size; return { n, t: String(n), u: '県' }; }
+      let best = null;
+      for (const r of p.runs) { const m = matchOf(r); if (m == null) { wait++; continue; } if (!best || m > best.m) best = { m, r }; }
+      return best ? { n: best.m, t: best.m + '%', u: best.r.pref } : { n: -1, t: '–', u: '' };
+    };
+    const rows = people(v).map(p => ({ p, x: val(p) })).sort((a, b) => b.x.n - a.x.n || a.p.name.localeCompare(b.p.name));
+    const tabs = $('rankTabs'); tabs.textContent = '';
+    for (const [k, t] of RANKS) { const b = h('button', { type: 'button' }, t); b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', String(k === rankTab)); b.addEventListener('click', () => { rankTab = k; drawRank(); }); tabs.append(b); }
+    const ol = $('rankList'); ol.textContent = '';
+    rows.forEach(({ p, x }, i) => {
+      const li = h('li'); li.append(h('span', { className: 'no' }, String(i + 1)), avatar(v, p.uid, p.name), h('span', { className: 'nm' }, p.name + (p.former ? '（元メンバー）' : '') + (me && p.uid === me.id ? '（あなた）' : '')));
+      const vv = h('span', { className: 'v' }, x.t); if (x.u) vv.append(h('small', {}, x.u)); li.append(vv); ol.append(li);
+    });
+    $('rankNote').textContent = (rankTab === 'match' ? 'その人のいちばん高い一致率です。' + (wait ? '　計算中の記録があります。' : '') : rankTab === 'pieces' ? '地図の代表になっている記録の数です。' : '') + '記録を描いた人で数えます（一緒に走った人は数えません）。';
+    const top = rows.find(r => r.x.n > 0);
+    $('rankSum').textContent = top ? `${RANKS.find(r => r[0] === rankTab)[1]}　1位 ${top.p.name} ${top.x.t}${rankTab === 'match' ? '' : ' ' + top.x.u}` : 'まだ記録がありません';
+  }
+  function matchChanged() { clearTimeout(rankT); rankT = setTimeout(() => { if (view && !view.tutorial && rankTab === 'match') drawRank(); }, 300); }
+
+  // ---------- 共有ルート（本当の場所が入る。チームのメンバーだけが見られる。端末には保存しない） ----------
+  let routes = null, routesOf = null, routesErr = '';
+  async function loadRoutes(id) {
+    if (!sb || !me) return;
+    try {
+      const rows = await q(sb.from('team_routes').select('id,author,author_name,name,note,points,distance_km,created_at').eq('team_id', id).order('created_at', { ascending: false }).limit(100));
+      if (!view || view.team.id !== id) return;
+      routes = rows.slice().sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at)); routesOf = id; routesErr = '';
+    } catch (e) {
+      if (!view || view.team.id !== id) return;
+      routesErr = e.net || offline() ? 'net' : /team_routes|PGRST205|42P01/.test((e.code || '') + (e.message || '')) ? 'setup' : 'err';
+    }
+    drawRoutes();
+  }
+  function drawRoutes() {
+    const root = $('routeList'); if (!root || !view || view.tutorial) return;
+    const list = routesOf === view.team.id ? routes : null;
+    $('routesN').textContent = list ? `${list.length}本` : '';
+    $('routeAdd').disabled = routesErr === 'setup';
+    root.textContent = '';
+    if (!list) { root.append(h('p', { className: 'note' }, routesErr === 'setup' ? 'サーバーの準備がまだです。管理者がサーバーに追加の設定をすると使えるようになります。' : routesErr ? '電波がつながっているときに読み込みます。' : '読み込み中…')); return; }
+    if (!list.length) { root.append(h('p', { className: 'note' }, 'まだ共有されたルートはありません。')); return; }
+    for (const rt of list) {
+      const it = h('div', { className: 'route' });
+      it.append(miniSvg([], rt.points, 10, 0));
+      const tx = h('div'); tx.append(h('b', {}, rt.name), h('div', { className: 'meta' }, `${rt.author_name || '不明'}　${ymd(Date.parse(rt.created_at))}　${(+rt.distance_km).toFixed(2)} km`));
+      if (rt.note) tx.append(h('div', { className: 'meta' }, rt.note));
+      const acts = h('div', { className: 'acts' });
+      acts.append(btn('GPXで保存', () => saveGpx(rt), true), btn('何県に見える？', () => draftPoints(rt.points, (+rt.distance_km).toFixed(2), rt.name), true));
+      if (me && (rt.author === me.id || isOwner(view))) { const d = btn('消す', () => removeRoute(rt), true); d.classList.add('del'); acts.append(d); }
+      tx.append(acts); it.append(tx); root.append(it);
+    }
+  }
+  const esc = t => String(t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' }[c]));
+  function saveGpx(rt) {
+    const body = rt.points.map(([lo, la]) => `<trkpt lat="${la}" lon="${lo}"></trkpt>`).join('\n');
+    const x = `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="都道府県ランパズル" xmlns="http://www.topografix.com/GPX/1/1">\n<trk><name>${esc(rt.name)}</name><trkseg>\n${body}\n</trkseg></trk>\n</gpx>\n`;
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([x], { type: 'application/gpx+xml' }));
+    a.download = `${rt.name.replace(/[\\/:*?"<>|&#'%]/g, '').trim() || 'route'}.gpx`;
+    document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  }
+  async function addRoute() {
+    if (!view || !needOnline()) return;
+    const box = h('div');
+    const file = h('input', { type: 'file', id: 'rtFile', accept: '.fit,.gpx,.tcx,application/octet-stream,application/gpx+xml' });
+    const name = h('input', { type: 'text', id: 'rtName', maxLength: 40, placeholder: '例：秋田県コース 15k' });
+    const note = h('input', { type: 'text', id: 'rtNote', maxLength: 200, placeholder: '集合場所・注意など（なくてもOK）' });
+    const lab = t => h('p', { className: 'note', style: 'margin:10px 0 4px' }, t);
+    box.append(lab('コースのファイル（GPX・FIT・TCX）'), file, lab('ルートの名前（40文字まで）'), name, lab('ひとこと'), note);
+    file.addEventListener('change', () => { if (!name.value && file.files[0]) name.value = file.files[0].name.replace(/\.(gpx|fit|tcx)$/i, '').slice(0, 40); });
+    const ok = await dialog('共有ルート', 'ルートを共有する', `「${view.team.name}」のメンバーに、地図の上の本当の場所が入ったコースが見えます。自宅の近くなど、知られたくない場所が入っていないか確かめてください。`, null, [], box, '共有する');
+    if (!ok) return;
+    const f = file.files[0], nm = name.value.trim();
+    if (!f) { toast('ファイルを選んでください'); return; }
+    if (!nm) { toast('ルートの名前を入れてください'); return; }
+    let t; try { t = await readTrack(f); } catch (e) { toast(e.message || 'ファイルを読めませんでした', null, 4000); return; }
+    const points = thin(t.points, 2000).map(([lo, la]) => [+lo.toFixed(5), +la.toFixed(5)]);
+    const v = view;
+    try {
+      const row = await q(sb.from('team_routes').insert({ team_id: v.team.id, author: me.id, name: nm, note: note.value.trim(), points, distance_km: +(t.distance / 1000).toFixed(2) }).select('id,author,author_name,name,note,points,distance_km,created_at').single());
+      if (view === v && row) { routes = [row, ...(routes || [])]; routesOf = v.team.id; drawRoutes(); }
+      toast('ルートを共有しました');
+    } catch (e) { errToast(e); }
+  }
+  async function removeRoute(rt) {
+    const ok = await dialog('共有ルート', 'このルートを消しますか？', `「${rt.name}」をチームの共有から消します。`, null, [], null, '消す');
+    if (!ok || !needOnline()) return;
+    try { await q(sb.from('team_routes').delete().eq('id', rt.id)); routes = (routes || []).filter(x => x.id !== rt.id); drawRoutes(); toast('消しました'); } catch (e) { errToast(e); }
+  }
+
   // ---------- 見た目 ----------
   function drawBar() {
     const bar = $('viewBar'); if (!bar) return;
     bar.textContent = ''; bar.hidden = !view;
+    const teamOn = !!view && !view.tutorial;
+    $('rank').hidden = !teamOn; $('routes').hidden = !teamOn;
+    if (teamOn) { drawRank(); drawRoutes(); }
     if (view && view.tutorial) { Chat.show(false); $('openAdd').textContent = '＋ 記録を追加'; Tut.drawBar(); return; }
     $('openAdd').textContent = view ? '＋ チームに記録を追加' : '＋ 記録を追加';
     Chat.show(!!view);
@@ -233,11 +361,11 @@ const Team = (() => {
     const name = h('h2', { className: 'vb-name' }, view.team.name);
     const acts = h('div', { className: 'vb-acts' });
     const n = Chat.unread();
-    acts.append(btn('チャット' + (n ? ` ${n > 99 ? '99+' : n}` : ''), () => $('chat').scrollIntoView({ behavior: 'smooth' }), true), btn('設定', () => go('settings'), true), btn('個人の地図へ', () => close(), true));
+    acts.append(btn('チャット' + (n ? ` ${n > 99 ? '99+' : n}` : ''), () => { setFold('chat', true); $('chat').scrollIntoView({ behavior: 'smooth' }); }, true), btn('設定', () => go('settings'), true), btn('個人の地図へ', () => close(), true));
     acts.querySelectorAll('button').forEach(b => b.className = 'mini' + (b.textContent.startsWith('チャット ') ? ' badge' : ''));
     top.append(name, acts);
     const mem = h('button', { type: 'button', className: 'vb-mem' }, `${active}人が参加中 ›`);
-    mem.addEventListener('click', () => go('members'));
+    mem.addEventListener('click', () => go('settings'));
     bar.append(top, mem);
     const waiting = st.queue.filter(o => o.type === 'add' && o.team === view.team.id).length;
     if (offline()) bar.append(h('p', { className: 'warnline' }, '電波がつながっていません。最後に見た内容を出しています。'));
@@ -606,7 +734,7 @@ const Team = (() => {
       root.append(h('div', { className: 'row' }, ''));
       root.lastChild.append(btn('チームを作る', () => {
         const n = $('tNew').value.trim(); if (!n) { toast('チーム名を入れてください'); return; }
-        act(() => q(sb.rpc('create_team', { p_name: n })), async id => { await loadTeams(); scr = 'home'; toast(`「${n}」を作りました。上の「設定」の「招待を送る」で友達を呼べます`, null, 5000); await open(id); });
+        act(() => q(sb.rpc('create_team', { p_name: n })), async id => { await loadTeams(); scr = 'home'; toast(`「${n}」を作りました。上の「設定」の「友達を招待する」で友達を呼べます`, null, 5000); await open(id); });
       }));
       return;
     }
@@ -629,42 +757,76 @@ const Team = (() => {
       return;
     }
     if (!v) { scr = 'home'; return render(); }
-    if (scr === 'members') {
-      root.append(back(null, '地図に戻る'), h('h3', {}, `${v.team.name}のメンバー`));
-      const ul = h('ul', { className: 'members' });
-      for (const m of v.members.filter(x => !x.left_at)) {
-        const li = h('li'); li.append(h('span', {}, m.name + (m.user_id === v.team.owner ? '（管理役）' : '') + (m.user_id === me.id ? '（あなた）' : '')));
-        if (owner && m.user_id !== me.id) li.append(btn('管理役を渡す', () => transfer(v, m), true), btn('外す', () => kick(v, m), true));
-        ul.append(li);
+    // 設定（メンバーもここ）
+    const active = v.members.filter(x => !x.left_at);
+    const lab = t => h('p', { className: 'tlab' }, t);
+    const rowB = (ico, label, fn, right) => { const b = h('button', { type: 'button', className: 'trow' }); b.append(h('span', { className: 'i' }, ico), h('span', { className: 'tx' }, label)); if (right) b.append(h('span', { className: 'r' }, right)); b.addEventListener('click', fn); return b; };
+    root.append(back(null, '地図に戻る'));
+    const hero = h('div', { className: 'thero' });
+    hero.append(h('small', {}, 'チームパズル'), h('b', {}, v.team.name), h('small', {}, `${active.length}人で埋めている地図　${byPref.size} / 47`));
+    const avs = h('div', { className: 'avs' }); active.forEach(m => avs.append(avatar(v, m.user_id, m.name))); hero.append(avs);
+    root.append(hero);
+    if (v.team.invite_code) {
+      const big = h('button', { type: 'button', className: 'tbig' }), t = h('span');
+      t.append(h('b', {}, '友達を招待する'), h('small', {}, 'LINEなどで招待リンクを送る'));
+      big.append(t, h('span', { className: 'code' }, v.team.invite_code)); big.addEventListener('click', () => share(v.team));
+      root.append(big);
+    }
+    root.append(lab('メンバー'));
+    const ml = h('div', { className: 'tlist2', id: 'tMembers' });
+    for (const m of active) {
+      const r = h('div', { className: 'trow' }); r.append(avatar(v, m.user_id, m.name));
+      const nm = h('span', { className: 'tx' }, m.name); if (m.user_id === v.team.owner) nm.append(h('span', { className: 'owner' }, '管理役'));
+      r.append(nm);
+      if (m.user_id === me.id) r.append(h('span', { className: 'r' }, 'あなた'));
+      else if (owner) {
+        const more = h('button', { type: 'button', className: 'more', ariaLabel: m.name + 'さんの操作' }, '…');
+        more.addEventListener('click', () => dialog('メンバー', `${m.name}さん`, '管理役だけができる操作です。', null, [['管理役を渡す', () => { setTimeout(() => transfer(v, m), 0); return true; }, true], ['チームから外す', () => { setTimeout(() => kick(v, m), 0); return true; }, true]], null, null));
+        r.append(more);
       }
-      root.append(ul);
-      const former = v.members.filter(x => x.left_at);
-      if (former.length) root.append(h('p', { className: 'note' }, '元メンバー：' + former.map(m => m.name).join('、')));
-      if (v.team.invite_code) { const r = h('div', { className: 'row' }); r.append(btn('友達を招待する', () => share(v.team)), h('span', { className: 'note' }, '招待コード ' + v.team.invite_code)); root.append(r); }
-      return;
+      ml.append(r);
     }
-    // 設定
-    root.append(back(null, '地図に戻る'), h('h3', {}, `${v.team.name}の設定`));
-    const inv = h('div', { className: 'row' });
-    if (v.team.invite_code) inv.append(btn('招待を送る', () => share(v.team)), h('span', { className: 'note' }, '招待コード ' + v.team.invite_code));
-    if (owner) inv.append(btn('招待リンクを作り直す', async () => {
-      const ok = await dialog('招待リンク', '招待リンクを作り直しますか？', '今までのリンクとコードは使えなくなります。すでにチームにいる人はそのままです。', null, [], null, '作り直す');
-      if (ok) await act(() => q(sb.rpc('regenerate_invite', { p_team: v.team.id })), () => reload(v.team.id, true));
-    }, true));
-    root.append(inv);
+    root.append(ml);
+    const former = v.members.filter(x => x.left_at);
+    if (former.length) root.append(h('p', { className: 'note', style: 'margin:6px 2px 0' }, '元メンバー：' + former.map(m => m.name).join('、')));
+    // 自分の名前の色
+    const cw = h('div', { className: 'swatch' }); cw.append(h('span', { className: 'note' }, 'あなたの名前の色'));
+    const mine = colorIdx(v, me.id);
+    COLORS.forEach((c, i) => {
+      const b = h('button', { type: 'button', className: 'sw' + (i === mine ? ' on' : ''), ariaLabel: `色${i + 1}` }); b.style.background = c;
+      b.addEventListener('click', () => act(() => q(sb.rpc('set_my_color', { p_color: i })), async () => { v.colors = { ...v.colors, [me.id]: i }; drawBar(); Chat.runsChanged(v); toast('名前の色を変えました'); }));
+      cw.append(b);
+    });
+    root.append(cw);
+    root.append(lab('チームの記録'));
+    const rec = h('div', { className: 'tlist2' });
+    rec.append(rowB('⟳', '最新にする', () => reload(v.team.id, false)), rowB('⇩', 'チームの記録を書き出す', () => exportTeam(v)));
+    root.append(rec);
     if (owner) {
-      const rn = field('tRename', 'チーム名', { type: 'text', maxLength: 30, value: v.team.name });
-      rn.append(btn('変える', () => act(() => q(sb.rpc('rename_team', { p_team: v.team.id, p_name: $('tRename').value })), async () => { await loadTeams(); await reload(v.team.id, true); }), true));
-      root.append(rn);
+      root.append(lab('管理役だけ'));
+      const ow = h('div', { className: 'tlist2' });
+      ow.append(rowB('✎', 'チーム名を変える', async () => {
+        const inp = h('input', { type: 'text', id: 'tRename', maxLength: 30, value: v.team.name, style: 'width:100%' });
+        const ok = await dialog('チーム', 'チーム名を変える', '30文字まで。メンバー全員に見えます。', null, [], inp, '変える');
+        if (ok && inp.value.trim()) await act(() => q(sb.rpc('rename_team', { p_team: v.team.id, p_name: inp.value.trim() })), async () => { await loadTeams(); await reload(v.team.id, true); });
+      }, v.team.name + ' ›'));
+      ow.append(rowB('↻', '招待リンクを作り直す', async () => {
+        const ok = await dialog('招待リンク', '招待リンクを作り直しますか？', '今までのリンクとコードは使えなくなります。すでにチームにいる人はそのままです。', null, [], null, '作り直す');
+        if (ok) await act(() => q(sb.rpc('regenerate_invite', { p_team: v.team.id })), () => reload(v.team.id, true));
+      }));
+      const id = 'tImp', inp = h('input', { id, type: 'file', accept: '.json,application/json', hidden: true });
+      inp.addEventListener('change', () => { if (inp.files[0]) importTeam(v, inp.files[0]); });
+      const lb = h('label', { className: 'trow', htmlFor: id }); lb.append(h('span', { className: 'i' }, '⇧'), h('span', { className: 'tx' }, 'チームのバックアップから戻す'));
+      ow.append(lb, inp);
+      root.append(ow);
     }
-    const bk = h('div', { className: 'row' });
-    bk.append(btn('メンバー', () => go('members'), true), btn('チームの記録を書き出す', () => exportTeam(v), true));
-    if (owner) { const id = 'tImp'; bk.append(h('label', { className: 'btn sub', htmlFor: id }, 'チームのバックアップから戻す')); const inp = h('input', { id, type: 'file', accept: '.json,application/json', hidden: true }); inp.addEventListener('change', () => { if (inp.files[0]) importTeam(v, inp.files[0]); }); bk.append(inp); }
-    bk.append(btn('最新にする', () => reload(v.team.id, false), true), btn('チームを抜ける', () => leave(v), true));
-    root.append(bk);
-    const foot = h('div', { className: 'row foot' });
+    root.append(lab('そのほか'));
+    const dz = h('button', { type: 'button', className: 'tdanger' }); dz.append(h('span', {}, 'チームを抜ける'), h('span', {}, '›')); dz.addEventListener('click', () => leave(v));
+    root.append(dz);
+    const foot = h('div', { className: 'tlinks' });
     foot.append(btn('ほかのチームを選ぶ', () => go('home'), true), btn('個人の地図に戻る', () => { close(); openPanel(null); }, true));
     root.append(foot);
+    if (scr === 'members') requestAnimationFrame(() => $('tMembers') && $('tMembers').scrollIntoView({ block: 'center' }));
   }
   // 画面の切り替え。to が null なら、パネルを閉じて地図に戻る
   function go(to) { if (to === null) { openPanel(null); return; } scr = to; openPanel('team'); render(); }
@@ -694,6 +856,7 @@ const Team = (() => {
     $('mPrivacy').addEventListener('click', privacy);
     $('tClose').addEventListener('click', () => openPanel(null));
     Chat.bind();
+    $('routeAdd').addEventListener('click', addRoute);
     addEventListener('online', () => { drawBar(); flush(); });
     addEventListener('offline', drawBar);
     document.addEventListener('visibilitychange', () => { if (!document.hidden && view) { reload(view.team.id, true); Chat.reload(); } });
@@ -704,5 +867,5 @@ const Team = (() => {
     }
   }
 
-  return { editWith, start, drawBar, addOptions, addRun, earned, byline, names, can, repLog, setRep, removeRun, moveRun, copyToPersonal, personalChanged, close, render };
+  return { matchChanged, editWith, start, drawBar, addOptions, addRun, earned, byline, names, can, repLog, setRep, removeRun, moveRun, copyToPersonal, personalChanged, close, render };
 })();

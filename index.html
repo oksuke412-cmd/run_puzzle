@@ -94,9 +94,27 @@ header p{margin:8px 0 0;color:var(--soft)}
 #install .x{background:transparent;color:var(--sea);border:1px solid currentColor;min-height:36px;padding:0 12px;font-size:14px}
 #install .go{margin-top:8px}
 #install .warn{opacity:.85;font-size:14px}
-#menu .items{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,240px),1fr));gap:10px}
-#menu .items button{justify-content:flex-start;text-align:left;min-height:56px;border-radius:12px;background:var(--sea);color:var(--ink);border:1px solid var(--edge);padding:8px 14px;display:block}
-#menu .items button span{display:block;font-weight:500;font-size:13px;color:var(--soft)}
+#menu .mwarn{display:block;width:100%;text-align:left;background:#fff6dc;color:#3a2a00;border:1.5px solid var(--gold);border-radius:14px;padding:10px 14px;margin:4px 0 6px;min-height:0;font-weight:500}
+#menu .mwarn b{display:block;font-size:15px}
+#menu .mwarn span{font-size:13px}
+.mlab{font-size:12px;font-weight:800;letter-spacing:.08em;color:var(--soft);margin:16px 2px 8px}
+.tiles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;max-width:640px}
+.tiles .tile{border-radius:16px;padding:14px;min-height:112px;display:flex;flex-direction:column;justify-content:space-between;align-items:flex-start;text-align:left;font-weight:500}
+.tiles .tile b{display:block;font-size:18px;font-weight:900}
+.tiles .tile small{display:block;font-size:13px;line-height:1.4;margin-top:2px}
+.tiles .ico{font-size:24px;line-height:1}
+.tiles .t1{background:#0a2730;color:#fff}.tiles .t1 small{color:#cfe7ee}
+.tiles .t2{background:var(--done);color:#fff}.tiles .t2 small{color:#ffe7e0}
+@media (prefers-color-scheme:dark){.tiles .t1{background:#183a44}}
+.mlist{border:1px solid var(--hover);border-radius:14px;overflow:hidden;max-width:640px}
+.mlist button{display:flex;width:100%;align-items:center;gap:12px;padding:10px 14px;border-radius:0;background:transparent;color:var(--ink);border-top:1px solid var(--hover);text-align:left;font-weight:500;min-height:60px}
+.mlist button:first-child{border-top:0}
+.mlist .i{width:34px;height:34px;border-radius:10px;background:var(--hover);display:flex;align-items:center;justify-content:center;font-size:17px;flex:none}
+.mlist b{display:block;font-size:16px}
+.mlist small{display:block;font-size:13px;color:var(--soft)}
+.mlist .r{margin-left:auto;color:var(--soft);font-size:20px}
+.mlinks{display:flex;flex-wrap:wrap;gap:2px 16px}
+.mlinks button{background:transparent;color:var(--soft);border:0;padding:0;min-height:36px;font-weight:500;font-size:14px;text-decoration:underline;text-underline-offset:3px}
 .prev{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;max-width:560px}
 #notime,#weak{border-left:4px solid var(--gold);padding:6px 0 6px 12px;margin:10px 0}
 #viewBar{background:var(--ink);color:var(--sea);border-radius:14px;padding:14px 16px 12px;margin-bottom:12px}
@@ -126,7 +144,8 @@ button.mini{min-height:32px;padding:0 12px;font-size:13px;border-radius:16px;bac
 #chatList .mdel{min-height:24px;padding:0 6px;font-size:12px;background:transparent;color:var(--soft);border:0;margin-left:auto;font-weight:500}
 .chatin{display:flex;gap:8px;margin-top:12px;align-items:flex-end}
 .chatin textarea{flex:1;font:inherit;border-radius:12px;border:1px solid var(--edge);background:var(--piece);color:var(--ink);padding:10px 12px;resize:vertical;min-height:48px}
-#openMenu.dot::after,#mNews.dot b::after{content:'';display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--done);margin-left:6px;vertical-align:middle}
+#openMenu.dot::after{content:'';display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--done);margin-left:6px;vertical-align:middle}
+#mNews.dot b::after{content:'NEW';background:var(--done);color:#fff;font-size:11px;font-weight:800;border-radius:999px;padding:2px 8px;margin-left:6px;vertical-align:2px}
 .news{text-align:left;margin:0;padding:0;list-style:none}
 .news li{margin:0 0 14px}
 .news b{display:block}
@@ -139,6 +158,30 @@ button.mini{min-height:32px;padding:0 12px;font-size:13px;border-radius:16px;bac
 #team .row label{font-size:14px;color:var(--soft)}
 #team .row label.btn{font-size:inherit;color:var(--ink);flex:0 0 auto}
 #team input[type=text],#team input[type=email]{min-height:44px;font:inherit;padding:0 12px;border-radius:10px;border:1px solid var(--edge);background:var(--piece);color:var(--ink);flex:1 1 220px}
+.thero{background:#0a2730;color:#fff;border-radius:18px;padding:16px;margin-top:4px}
+@media (prefers-color-scheme:dark){.thero{background:#183a44}}
+.thero b{display:block;font-size:clamp(22px,6vw,30px);line-height:1.2;margin:2px 0 4px;overflow-wrap:anywhere}
+.thero small{display:block;color:#b9d3da;font-size:13px}
+.avs{display:flex;margin-top:10px}.avs .av{border:2px solid #0a2730;margin-left:-6px;width:34px;height:34px}.avs .av:first-child{margin-left:0}
+.tbig{display:flex;width:100%;align-items:center;justify-content:space-between;gap:10px;border-radius:16px;padding:14px 16px;margin-top:12px;text-align:left;min-height:64px}
+.tbig b{display:block;font-size:17px}.tbig small{display:block;font-weight:500;font-size:12px;color:#ffe2da}
+.tbig .code{font-family:ui-monospace,monospace;background:#ffffff30;border-radius:8px;padding:4px 8px;font-size:13px;flex:none}
+.tlab{font-size:12px;font-weight:800;letter-spacing:.08em;color:var(--soft);margin:18px 2px 8px}
+.tlist2{border:1px solid var(--hover);border-radius:14px;overflow:hidden}
+.trow{display:flex;width:100%;align-items:center;gap:10px;padding:10px 14px;min-height:54px;border-top:1px solid var(--hover);background:transparent;color:var(--ink);border-radius:0;font-weight:500;text-align:left;cursor:pointer}
+.tlist2>.trow:first-child{border-top:0}
+.trow .i{width:30px;height:30px;border-radius:9px;background:var(--hover);display:flex;align-items:center;justify-content:center;flex:none}
+.trow .tx{flex:1 1 auto;overflow-wrap:anywhere}
+.trow .r{margin-left:auto;color:var(--soft);font-size:13px;flex:none;max-width:45%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.owner{font-size:11px;font-weight:800;background:#fff6dc;color:#8a6500;border-radius:999px;padding:2px 8px;margin-left:6px;white-space:nowrap}
+.trow .more{margin-left:auto;min-height:36px;width:44px;padding:0;background:var(--hover);color:var(--ink);border-radius:12px;font-size:18px}
+.swatch{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:12px 2px 0}
+.swatch .note{margin-right:4px}
+.sw{width:32px;height:32px;min-height:0;padding:0;border-radius:50%;border:3px solid transparent}
+.sw.on{border-color:var(--ink);box-shadow:0 0 0 2px var(--panel) inset}
+.tdanger{display:flex;width:100%;justify-content:space-between;border:1.5px solid #f3c0b5;border-radius:14px;padding:12px 14px;color:var(--err);background:transparent;font-weight:800}
+.tlinks{display:flex;flex-wrap:wrap;gap:4px 16px;margin-top:12px}
+.tlinks button{background:transparent;border:0;color:var(--soft);padding:0;min-height:36px;font-weight:500;font-size:14px;text-decoration:underline;text-underline-offset:3px}
 .members{list-style:none;padding:0;margin:0}
 .members li{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid var(--hover)}
 .members li span{flex:1 1 160px}
@@ -177,16 +220,20 @@ body.teamview #backup,body.tutview #backup{display:none}
   <div id="tut" class="panel" hidden></div>
   <div id="menu" class="panel" hidden>
    <h2>メニュー</h2>
-   <div class="items">
-    <button id="mTut" type="button">チュートリアル<span>開発者の記録を1本はめて、遊び方を体験する</span></button>
-    <button id="mDraft" type="button">下書きチェック<span>走る前のコースが何県に見えるか試す</span></button>
-    <button id="mProgress" type="button">途中経過の画像を保存<span>今の日本地図の埋まり具合を1枚に</span></button>
-    <button id="mBackup" type="button">バックアップ<span>記録の書き出しと読み込み</span></button>
-    <button id="mInstall" type="button">ホーム画面に追加する方法<span>アプリとして使う</span></button>
-    <button id="mTeam" type="button">チームパズル<span>友達とチームで1枚の地図を埋める</span></button>
-    <button id="mNews" type="button"><b>お知らせ</b><span id="newsSub">アップデートの内容</span></button>
-    <button id="mPrivacy" type="button">保存するデータと消し方<span>何をどこに保存しているか</span></button>
+   <button id="mInstallTop" class="mwarn" type="button" hidden><b>📲 ホーム画面に追加しよう</b><span>アプリのように1タップで開けて、記録も消えにくくなります</span></button>
+   <p class="mlab">あそぶ</p>
+   <div class="tiles">
+    <button id="mTeam" class="tile t1" type="button"><span class="ico" aria-hidden="true">👥</span><span><b>チームパズル</b><small>友達と1枚の地図を埋める</small></span></button>
+    <button id="mDraft" class="tile t2" type="button"><span class="ico" aria-hidden="true">🧭</span><span><b>下書きチェック</b><small>走る前に何県に見えるか試す</small></span></button>
    </div>
+   <p class="mlab">見る・残す</p>
+   <div class="mlist">
+    <button id="mNews" type="button"><span class="i" aria-hidden="true">📣</span><span><b>お知らせ</b><small id="newsSub">アップデートの内容</small></span><span class="r" aria-hidden="true">›</span></button>
+    <button id="mProgress" type="button"><span class="i" aria-hidden="true">🗾</span><span><b>途中経過の画像</b><small>今の日本地図を画像で保存</small></span><span class="r" aria-hidden="true">›</span></button>
+    <button id="mBackup" type="button"><span class="i" aria-hidden="true">💾</span><span><b>バックアップ</b><small>記録をファイルに書き出す・戻す</small></span><span class="r" aria-hidden="true">›</span></button>
+   </div>
+   <p class="mlab">はじめての人・その他</p>
+   <div class="mlinks"><button id="mTut" type="button">チュートリアル</button><button id="mInstall" type="button">ホーム画面に追加する方法</button><button id="mPrivacy" type="button">保存するデータと消し方</button></div>
   </div>
 
   <div id="team" class="panel" hidden>
@@ -251,20 +298,46 @@ body.teamview #backup,body.tutview #backup{display:none}
 #map.replaying .t.on{visibility:visible}
 body.gold #map .p.d{stroke:#a87800}
 #status{color:var(--soft);font-size:14px;margin:4px 0 0}
-#detail{background:var(--panel);border-radius:14px;padding:20px;position:sticky;top:12px}
-#detail h2{font-size:clamp(28px,3.4vw,38px)}
-#detail .head{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px}
-#detail .sub{color:var(--soft);margin:6px 0 10px;font-size:15px}
-.hist{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;gap:16px;margin:10px 0 0;padding:0 0 4px;scrollbar-width:thin}
+#detail{position:sticky;top:12px}
+#detail .dbox{background:var(--panel);border-radius:22px;padding:18px 18px 16px}
+#detail h2{font-size:clamp(28px,3.4vw,34px)}
+#detail .head{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px;padding-right:44px}
+#detail .sub{color:var(--soft);margin:6px 0 10px;font-size:14px}
+.hist{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;gap:16px;margin:0;padding:0 0 4px;scrollbar-width:thin}
 .hist>article{flex:0 0 100%;scroll-snap-align:start;min-width:0}
-.hnav{display:flex;align-items:center;gap:10px;margin-top:6px}
-.hnav button{min-height:40px;padding:0 14px}
-.rep{display:inline-block;background:var(--done);color:#fff;font-size:13px;font-weight:700;border-radius:12px;padding:2px 10px;margin-left:6px;vertical-align:middle}
-.stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 16px;margin:16px 0 0}
-.stats dt{font-size:13px;color:var(--soft)}
-.stats dd{margin:0;font-size:22px;font-weight:700}
-.fitnote{font-size:13px;color:var(--soft);margin:12px 0}
-.empty{color:var(--soft)}
+.rcard{position:relative;overflow:hidden;background:var(--panel);border-radius:22px;padding:18px 16px 14px}
+.rcard.holo{background:linear-gradient(125deg,#ffe3f1,#e2f0ff 30%,#e9ffe6 55%,#fff6d6 80%,#ffe3f1);--ink:#0a2730;--soft:#4d6b74;--hover:#ffffffa8;--piece:#ffffff;--edge:#8fb2bb;--sea:#ffffffa8;--err:#d4321b;color:#0a2730}
+.rcard.holo::before{content:'';position:absolute;inset:0;background:linear-gradient(115deg,transparent 35%,#ffffff55 47%,transparent 58%);pointer-events:none}
+.rcard>*{position:relative}
+.rcard .rib{position:absolute;right:-38px;top:22px;transform:rotate(38deg);background:linear-gradient(90deg,#b8860b,#ffe08a,#b8860b);color:#3a2a00;font-weight:900;font-size:12px;padding:4px 44px;letter-spacing:.1em;box-shadow:0 2px 6px #0003;z-index:2}
+.cx{position:absolute!important;right:12px;top:12px;width:38px;height:38px;min-height:0;padding:0;border-radius:50%;background:var(--hover);color:var(--soft);font-size:18px;font-weight:900;z-index:3}
+.rcard.gold .cx{top:60px;background:#ffffffc0}
+.rcard figure svg{background:var(--hover);border-radius:14px}
+.rcard figcaption{font-size:12px}
+.rep{display:inline-block;background:var(--done);color:#fff;font-size:12px;font-weight:800;border-radius:999px;padding:2px 10px;margin-left:6px;vertical-align:middle}
+.stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 14px;margin:14px 2px 10px}
+.stats dt{font-size:12px;color:var(--soft)}
+.stats dd{margin:0;font-size:20px;font-weight:700}
+.mrow{display:flex;justify-content:space-between;align-items:flex-end;gap:8px;margin:6px 2px 4px}
+.mrow span{font-size:12px;color:var(--soft)}
+.mrow .pct{font-size:30px;font-weight:900;line-height:1;color:var(--edge)}
+.mrow .pct.wait{font-size:14px;font-weight:700}
+.mrow .pct.rb{background:linear-gradient(90deg,#ff5a36,#e8a800,#3fb98b,#4b8bff);-webkit-background-clip:text;background-clip:text;color:transparent}
+.mbar{height:10px;border-radius:5px;background:var(--hover);overflow:hidden}
+.mbar i{display:block;height:100%;border-radius:5px;background:var(--edge);width:0;transition:width .6s}
+.mbar i.rb{background:linear-gradient(90deg,#ff5a36,#e8a800,#3fb98b,#4b8bff)}
+.rcard .ranks{margin:12px 0 6px}
+.rcard .ranks li{background:var(--hover);font-size:13px}
+.rcard .ranks li:first-child{background:var(--done);color:#fff}
+.fitnote{font-size:12px;color:var(--soft);margin:8px 2px 12px;line-height:1.5}
+.cbtn{display:flex;width:100%;border-radius:14px;min-height:48px;font-size:15px;font-weight:800;margin-top:8px}
+.cacts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:8px}
+.cacts button{flex-direction:column;border-radius:12px;min-height:58px;padding:6px 4px;font-size:11px;font-weight:700;line-height:1.3;background:var(--hover);color:var(--ink)}
+.cacts button i{font-style:normal;font-size:18px;margin-bottom:2px}
+.cacts button.del{color:var(--err)}
+.hnav{display:flex;align-items:center;gap:8px;margin-top:10px}
+.hnav button{width:38px;height:38px;min-height:0;padding:0;border-radius:50%}
+.empty{color:var(--soft);margin:0}
 </style>
 <section id="main" class="band" style="padding-top:8px">
  <div class="wrap">
@@ -274,23 +347,45 @@ body.gold #map .p.d{stroke:#a87800}
    <div class="row" id="mapCtl"><button id="replay" class="sub" type="button" disabled>ふりかえり再生</button><span id="replayNote" class="note">10県で解放されます</span></div>
   </div>
   <aside id="detail" aria-live="polite">
-   <p class="empty">オレンジのピースをタップすると、軌跡と記録が出ます。</p>
+   <div class="dbox"><p class="empty">オレンジのピースをタップすると、軌跡と記録が出ます。</p></div>
   </aside>
  </div>
 </section>
 
-<section id="chat" class="band" hidden style="padding-top:0">
+<section id="chat" class="band fsec" hidden>
  <div class="wrap">
-  <div class="chatbox">
-   <h2>チームのチャット</h2>
-   <ul id="chatList" aria-live="polite"></ul>
-   <div class="chatin"><textarea id="chatIn" rows="2" maxlength="500" placeholder="今日のコースどうだった？（500文字まで）"></textarea><button id="chatSend" type="button">送る</button></div>
-   <p class="note" style="margin:6px 0 0">見られるのはチームのメンバーだけです。アプリを閉じているときの通知はありません。</p>
+  <div class="fold">
+   <button class="fhead" id="chatHead" type="button" aria-expanded="false" aria-controls="chatBody"><b>チャット</b><span class="badge" id="chatBadge" hidden></span><small id="chatSum"></small><span class="t">ひらく ▾</span></button>
+   <div class="fbody" id="chatBody" hidden>
+    <ul id="chatList" aria-live="polite"></ul>
+    <div class="chatin"><textarea id="chatIn" rows="2" maxlength="500" placeholder="今日のコースどうだった？（500文字まで）"></textarea><button id="chatSend" type="button">送る</button></div>
+    <p class="note" style="margin:6px 0 0">見られるのはチームのメンバーだけです。アプリを閉じているときの通知はありません。</p>
+   </div>
+  </div>
+ </div>
+</section>
+<section id="rank" class="band fsec" hidden>
+ <div class="wrap">
+  <div class="fold">
+   <button class="fhead" id="rankHead" type="button" aria-expanded="false" aria-controls="rankBody"><b>ランキング</b><small id="rankSum"></small><span class="t">ひらく ▾</span></button>
+   <div class="fbody" id="rankBody" hidden><div class="tabs" id="rankTabs" role="tablist"></div><ol class="rlist" id="rankList"></ol><p class="note" id="rankNote"></p></div>
+  </div>
+ </div>
+</section>
+<section id="routes" class="band fsec" hidden>
+ <div class="wrap">
+  <div class="fold">
+   <button class="fhead" id="routesHead" type="button" aria-expanded="false" aria-controls="routesBody"><b>共有ルート</b><span class="n" id="routesN"></span><small id="routesSum">チームで走るコースを共有</small><span class="t">ひらく ▾</span></button>
+   <div class="fbody" id="routesBody" hidden>
+    <p class="note" style="margin:0 0 10px">これから走るコース（GPX・FIT・TCX）を、このチームの中だけで共有できます。<b>地図の上の本当の場所がそのまま入る</b>ので、見られるのはこのチームのメンバーだけです。共有した人と管理役が消せます。チームを抜けると、その人が共有したルートは消えます。</p>
+    <div class="row"><button id="routeAdd" type="button">＋ ルートを共有する</button></div>
+    <div id="routeList" class="routes"></div>
+   </div>
   </div>
  </div>
 </section>
 <style>
-#pieces h2,#backup h2{font-size:clamp(24px,3vw,32px);margin-bottom:6px}
+#backup h2{font-size:clamp(24px,3vw,32px);margin-bottom:6px}
 .reg{margin:0 0 12px}
 .reg h3{font-size:14px;font-weight:700;color:var(--soft);margin-bottom:6px}
 .reg.gold h3{color:#c48a00}
@@ -301,43 +396,79 @@ body.gold #map .p.d{stroke:#a87800}
 .chips button.d{background:var(--done);border-color:var(--done);color:#fff;font-weight:700}
 .chips button.d small{color:#fff}
 </style>
-<section id="pieces" class="band" style="background:var(--panel)">
+<section id="pieces" class="band fsec">
  <div class="wrap">
-  <h2>47ピースの進み具合</h2>
-  <p class="note" style="margin:0 0 14px">★は県の形の難しさ（★1がかんたん、★5がむずかしい）。</p>
-  <div id="regions"></div>
+  <div class="fold">
+   <button class="fhead" id="piecesHead" type="button" aria-expanded="false" aria-controls="piecesBody"><b>47ピース</b><span class="n" id="piecesN"></span><small>★の数は形の難しさ</small><span class="t">ひらく ▾</span></button>
+   <div class="fbody" id="piecesBody" hidden><p class="note" style="margin:0 0 12px">★1がかんたん、★5がむずかしい。押すと地図のその県に移ります。</p><div id="regions"></div></div>
+  </div>
  </div>
 </section>
 
 <style>
-#ach h2,#hall h2{font-size:clamp(24px,3vw,32px);margin-bottom:6px}
-#ach .lead{color:var(--soft);margin:0 0 16px}
-#ach h3{font-size:16px;margin:18px 0 8px}
-.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,210px),1fr));gap:10px}
-.card{border-radius:12px;padding:12px 14px;background:var(--sea);border:1px solid var(--edge)}
-.card b{display:block;font-size:16px}
-.card span{display:block;font-size:13px;color:var(--soft)}
-.card.on{background:linear-gradient(135deg,#fff3c4,#ffd76a);border-color:#e8a800;color:#3a2a00}
-.card.on span{color:#6b5410}
-.card.q b{color:var(--soft);letter-spacing:.2em}
+.fsec{padding-block:5px}
+.fold{background:var(--panel);border-radius:18px;padding:4px 16px}
+.fhead{display:flex;width:100%;align-items:center;gap:10px;background:transparent;color:var(--ink);padding:10px 0;border-radius:0;text-align:left;min-height:56px;font-weight:500}
+.fhead b{font-size:18px;font-weight:900;flex:none}
+.fhead .n{color:var(--done);font-weight:800;flex:none}
+.fhead small{color:var(--soft);font-size:13px;flex:1 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fhead .t{margin-left:auto;flex:none;font-size:12px;font-weight:800;border:2px solid var(--edge);border-radius:999px;padding:4px 10px}
+.fhead .badge{background:var(--done);color:#fff;border-radius:999px;font-size:12px;font-weight:800;padding:2px 9px;flex:none}
+.fbody{padding:2px 0 16px}
+.fpeek{padding:0 0 12px;margin-top:-4px}
+.fpeek .bar{height:8px;margin:0 0 8px}
+.recent{font-size:13px;color:var(--soft);margin:0}
+.recent b{color:var(--ink)}
+.tabs{display:flex;flex-wrap:wrap;gap:6px;margin:2px 0 6px}
+.tabs button{min-height:36px;font-size:13px;padding:0 14px;border-radius:999px;background:var(--hover);color:var(--ink);font-weight:800}
+.tabs button[aria-selected=true]{background:var(--ink);color:var(--sea)}
+.achips{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.achips button{min-height:36px;font-size:13px;padding:0 12px;border-radius:999px;background:var(--hover);color:var(--ink);font-weight:500}
+.achips button.got{background:var(--done);color:#fff;font-weight:700}
+.achips button.q{color:var(--soft);letter-spacing:.15em}
 #hall ol{list-style:none;padding:0;margin:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,240px),1fr));gap:10px}
-#hall li{background:var(--panel);border-radius:12px;padding:14px 16px}
+#hall li{background:var(--sea);border-radius:12px;padding:12px 14px}
 #hall li span{display:block;font-size:13px;color:var(--soft)}
 #hall li b{display:block;font-size:22px}
 #hall li i{font-style:normal;font-size:14px}
+.rlist{list-style:none;margin:8px 0 0;padding:0}
+.rlist li{display:flex;align-items:center;gap:10px;padding:8px 0;border-top:1px solid var(--hover)}
+.rlist li:first-child{border-top:0}
+.rlist .no{width:26px;font-weight:900;color:var(--soft);text-align:center;flex:none}
+.rlist li:nth-child(1) .no{color:#e8a800}.rlist li:nth-child(2) .no{color:#8fa3ab}.rlist li:nth-child(3) .no{color:#b8743a}
+.rlist .nm{flex:1 1 auto;overflow-wrap:anywhere}
+.rlist .v{font-weight:900;font-size:18px;white-space:nowrap}
+.rlist .v small{font-size:12px;color:var(--soft);font-weight:500;margin-left:4px}
+.av{width:30px;height:30px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;color:#fff;font-weight:800;font-size:13px;flex:none}
+.routes{display:grid;gap:10px;margin-top:6px}
+.route{display:grid;grid-template-columns:96px minmax(0,1fr);gap:12px;align-items:start;background:var(--sea);border-radius:14px;padding:10px}
+.route svg{width:96px;height:96px;background:var(--piece);border-radius:10px;display:block}
+.route b{display:block;font-size:16px;overflow-wrap:anywhere}
+.route .meta{font-size:13px;color:var(--soft)}
+.route .acts{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.route .acts button{min-height:34px;font-size:13px;padding:0 12px}
+.route .acts button.del{color:var(--err);border-color:var(--err)}
 </style>
-<section id="ach" class="band">
+<section id="ach" class="band fsec">
  <div class="wrap">
-  <h2 id="achTitle">実績</h2>
-  <p class="lead" id="achLead"></p>
-  <div id="achList"></div>
-  <div class="row" id="certRow" hidden><button id="cert" type="button">走破証明書を保存</button></div>
+  <div class="fold">
+   <button class="fhead" id="achHead" type="button" aria-expanded="false" aria-controls="achBody"><b id="achTitle">実績</b><span class="n" id="achN"></span><span class="t">ひらく ▾</span></button>
+   <div class="fpeek"><div class="bar"><i id="achBar"></i></div><p class="recent" id="achRecent"></p></div>
+   <div class="fbody" id="achBody" hidden>
+    <div class="tabs" id="achTabs" role="tablist"></div>
+    <p class="note" id="achLead" style="margin:8px 0 0"></p>
+    <div class="achips" id="achList"></div>
+    <div class="row" id="certRow" hidden><button id="cert" type="button">走破証明書を保存</button></div>
+   </div>
+  </div>
  </div>
 </section>
-<section id="hall" class="band" style="background:var(--panel)">
+<section id="hall" class="band fsec">
  <div class="wrap">
-  <h2>記録の殿堂</h2>
-  <ol id="hallList"></ol>
+  <div class="fold">
+   <button class="fhead" id="hallHead" type="button" aria-expanded="false" aria-controls="hallBody"><b>記録の殿堂</b><small id="hallSum"></small><span class="t">ひらく ▾</span></button>
+   <div class="fbody" id="hallBody" hidden><ol id="hallList"></ol></div>
+  </div>
  </div>
 </section>
 
