@@ -125,6 +125,37 @@ header p{margin:8px 0 0;color:var(--soft)}
 .bmap{height:min(60vh,340px);border-radius:16px;overflow:hidden;background:#dde7ea;margin:4px 0 8px}
 #bKm{flex:1 1 160px}
 .route.on{outline:3px solid var(--done)}
+#welcome{position:fixed;inset:0;z-index:30;background:#0a2730cc;display:flex;align-items:center;justify-content:center;padding:max(12px,env(safe-area-inset-top,0px)) 12px max(12px,env(safe-area-inset-bottom,0px))}
+.wcard{position:relative;background:var(--panel);border-radius:26px;width:min(440px,100%);max-height:100%;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 20px 60px #0006}
+.wskip{position:absolute;top:10px;right:12px;z-index:2;min-height:34px;padding:0 12px;font-size:13px;background:var(--hover);color:var(--soft);border-radius:999px}
+.wtrack{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none;flex:1 1 auto}
+.wtrack::-webkit-scrollbar{display:none}
+.wslide{flex:0 0 100%;scroll-snap-align:start;padding:22px 22px 8px;overflow-y:auto;box-sizing:border-box}
+.wslide h2{font-size:24px;margin:6px 0 8px;line-height:1.3}
+.wslide p{margin:0 0 8px;line-height:1.7}
+.wkick{font-size:12px;font-weight:800;color:var(--soft);letter-spacing:.1em}
+.wart{display:flex;justify-content:center;align-items:center;height:230px;background:var(--sea);border-radius:18px;margin:4px 0 12px;overflow:hidden}
+.wart svg{width:100%;height:100%;max-width:300px}
+.wicon{font-size:64px;letter-spacing:.1em}
+.wjudge{display:flex;flex-direction:column;align-items:center;width:100%;height:100%}
+.wjudge svg{height:170px}
+.wchips{display:flex;gap:6px;align-items:center;flex-wrap:wrap;justify-content:center}
+.wchips span{font-size:12px;border-radius:999px;padding:3px 10px;background:var(--hover)}
+.wchips span.on{background:var(--done);color:#fff;font-weight:700}
+.wchips b{font-size:22px;background:linear-gradient(90deg,#ff5a36,#e8a800,#3fb98b,#4b8bff);-webkit-background-clip:text;background-clip:text;color:transparent}
+.wdots{display:flex;justify-content:center;gap:8px;padding:8px 0}
+.wdot{width:9px;height:9px;min-height:0;padding:0;border-radius:50%;background:var(--hover)}
+.wdot.on{background:var(--done);width:22px;border-radius:5px}
+.wnext{margin:0 22px 18px;min-height:48px;border-radius:14px}
+.wbtns{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 14px}.wbtns button{flex:1 1 140px;min-height:48px}
+.wask{font-weight:700}
+.wslide.vis .wdraw{animation:wdraw 2.2s ease forwards}
+.wdraw{stroke-dasharray:1;stroke-dashoffset:1}
+@keyframes wdraw{to{stroke-dashoffset:0}}
+.wslide.vis .wpop{animation:wpop .6s ease both}
+@keyframes wpop{from{opacity:0}to{opacity:1}}
+@media (prefers-reduced-motion:reduce){.wdraw{stroke-dashoffset:0}.wslide.vis .wdraw,.wslide.vis .wpop{animation:none}}
+.langs{display:grid;gap:8px;margin-top:6px}.langs button{min-height:52px;font-size:17px;justify-content:flex-start;padding:0 18px}
 .cform{text-align:left}
 .cform label{display:block;font-size:13px;color:var(--soft);margin:10px 0 4px}
 .cform select,.cform input[type=text],.cform input[type=email],.cform textarea{width:100%;font:inherit;font-size:16px;border-radius:10px;border:1px solid var(--edge);background:var(--sea);color:var(--ink);padding:8px 12px;min-height:44px}
@@ -271,7 +302,7 @@ body.teamview #backup,body.tutview #backup{display:none}
     <button id="mBackup" type="button"><span class="i" aria-hidden="true">💾</span><span><b>バックアップ</b><small>記録をファイルに書き出す・戻す</small></span><span class="r" aria-hidden="true">›</span></button>
    </div>
    <p class="mlab">はじめての人・その他</p>
-   <div class="mlinks"><button id="mTut" type="button">チュートリアル</button><button id="mInstall" type="button">ホーム画面に追加する方法</button><button id="mPrivacy" type="button">保存するデータと消し方</button><button id="mContact" type="button">お問い合わせ</button></div>
+   <div class="mlinks"><button id="mHow" type="button">遊び方</button><button id="mTut" type="button">チュートリアル</button><button id="mInstall" type="button">ホーム画面に追加する方法</button><button id="mPrivacy" type="button">保存するデータと消し方</button><button id="mContact" type="button">お問い合わせ</button><button id="mLang" type="button" data-notr>🌐 Language / 言語</button></div>
   </div>
 
   <div id="team" class="panel" hidden>
@@ -599,11 +630,15 @@ footer p{margin:0 0 6px;max-width:70ch}
 
 <script src="supabase.js"></script>
 <script src="config.js"></script>
+<script src="i18n.js"></script>
+<script src="lang_en.js"></script>
+<script>I18N.load(window.LANG_EN || {}); I18N.start();</script>
 <script src="core.js"></script>
 <script src="achievements.js"></script>
 <script src="app.js"></script>
 <script src="team.js"></script>
 <script src="tutorial.js"></script>
 <script src="myroutes.js"></script>
+<script src="welcome.js"></script>
 </body>
 </html>

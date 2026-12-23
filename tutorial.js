@@ -109,7 +109,7 @@ const Tut = (() => {
     const was = view && view.tutorial;
     panel().hidden = true; step = 'invite';
     $('openAdd').disabled = false;
-    if (was) { view = null; index(); sel = null; refresh(); const last = sorted(reps)[0]; if (last) select(last.pref_id); else { emptyDetail('オレンジのピースをタップすると、軌跡と記録が出ます。'); } }
+    if (was) { view = null; index(); sel = null; refresh(); closeDetail(); }
   }
   // 起動時：記録がまだなく、体験も終えていなければ、地図の上に誘いのカードを出す
   function boot() {

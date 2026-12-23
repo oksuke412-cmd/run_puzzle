@@ -1,5 +1,22 @@
 [
   {
+    "id": "2026-12-23-v81",
+    "ver": "8.1",
+    "date": "2026-12-23",
+    "title": "英語に対応・遊び方の紙芝居",
+    "points": [
+      "英語で使えるようになりました。メニューのいちばん下の「🌐 Language / 言語」から、日本語と英語を切り替えられます",
+      "はじめて開いた人向けに、何をするアプリなのかを数枚で説明する「遊び方」ができました。メニューの「遊び方」からいつでも見られます",
+      "チュートリアルを終えたときも、カードを開かず、いちばん上のままにしました"
+    ],
+    "title_en": "English support & How to play",
+    "points_en": [
+      "The app now works in English. Switch between Japanese and English from “🌐 Language / 言語” at the bottom of the menu",
+      "New “How to play” slides explain the app in a few pages for first-time visitors. Open them anytime from the menu",
+      "After the tutorial, the app now stays at the top without opening a card"
+    ]
+  },
+  {
     "id": "2026-12-23-v80",
     "ver": "8.0",
     "date": "2026-12-23",
@@ -12,6 +29,16 @@
       "共有ルートの「何県に見える？」で、下書きチェックの画面に移るように直しました。下書きチェックのコースにも地図が付きます",
       "前にチームに入れた自分の記録の「実際に走った道」を、まとめてチームに見せられるようにしました（1回だけ確認が出ます）",
       "ランキングの「仲良し賞」をなくしました"
+    ],
+    "title_en": "Make a route & My routes",
+    "points_en": [
+      "New “Make a route” in the menu: tap a spot on the map, pick a prefecture and distance, and get up to 3 routes that draw the prefecture with nearby streets",
+      "Save routes you made, or courses loaded in Draft check, to “My routes”. From there you can view them on a map, check which prefecture they look like, share them with a team, or save as GPX",
+      "Fixed: the app no longer opens with a card expanded and scrolled down. It now starts at the top",
+      "You can change your own name from the member list in team settings",
+      "“Which prefecture?” on a shared route now jumps to Draft check, and the Draft check course has a map",
+      "You can show the actual routes of your earlier team runs all at once (asked once)",
+      "Removed the “Buddy award” ranking"
     ]
   },
   {
@@ -24,6 +51,13 @@
       "前に入れた自分の記録は、カードの「実際に走った道をチームに見せる」で、あとから見せられます。見せた道は「隠す」でいつでも隠せます",
       "チームを抜けると、その人の実際に走った道はチームから消えます",
       "お問い合わせが送れなかったときに、理由を出すようにしました"
+    ],
+    "title_en": "See actual routes in teams too",
+    "points_en": [
+      "Team runs can now show the actual route and map — only for runs added with “Also show the route you ran to team members”",
+      "For earlier runs, use “Show the route you ran to the team” on the card. You can hide it anytime",
+      "When someone leaves a team, their actual routes are removed from it",
+      "When a contact message can’t be sent, the reason is shown"
     ]
   },
   {
@@ -41,6 +75,18 @@
       "共有ルートの「地図で見る」で、コースと何km地点かを地図の上に出せます。走りながら現在地を重ねたり、スタート地点までの行き方をGoogleマップで開いたりもできます",
       "お知らせをメールのような一覧にしました。題名を押すと中身が開きます。まだ開いていないものには印が付きます",
       "お知らせを開いたときに、いちばん古いものが出てしまう不具合を直しました"
+    ],
+    "title_en": "Contact form, maps and more rankings",
+    "points_en": [
+      "“Contact” is now in the menu. Send bugs and requests to the developer from the app",
+      "Personal cards now show a map under “Route you ran”. Tap for a big map",
+      "When saving a keepsake image, you can choose to add a map behind the route (off by default)",
+      "While viewing a team, the menu’s “Team Puzzle” tile becomes “Back to my map”",
+      "Added “Longest run”, “Stars” and “Buddy award” to team rankings, and removed “Prefectures drawn”",
+      "Distance, longest run, stars and buddy award count for both the drawer and members who ran with them. Pieces and match count for the drawer only",
+      "“View on map” for shared routes shows the course with km marks. Show your location while running, or open directions to the start in Google Maps",
+      "News is now a mail-style list: tap a title to open it. Unread items are marked",
+      "Fixed news opening at the oldest item"
     ]
   },
   {
@@ -56,7 +102,17 @@
       "チームの設定画面を見やすくしました。名前の色を8色から選べます",
       "チームの招待リンクを送ったときに、招待用の画像が出るようになりました"
     ],
-    "ver": "5"
+    "ver": "5",
+    "title_en": "New look, match score, rankings and shared routes",
+    "points_en": [
+      "New record card. Close it with the × at the top right. “Save keepsake image” is now the big button, with smaller icon buttons for the rest",
+      "New match score: the share of overlapping area between the prefecture and the shape your track encloses. 80%+ gets a rainbow number, 88%+ a holographic card, and 94%+ a GOLD ribbon",
+      "Menu reordered by how often things are used",
+      "47 pieces, achievements, hall of records and chat now open when tapped",
+      "Team Puzzle gets rankings and “Shared routes” for courses you plan to run, visible only to the team",
+      "Clearer team settings. Choose your name color from 8 colors",
+      "Team invite links now show an invitation image"
+    ]
   },
   {
     "id": "2026-12-20-tut",
@@ -67,7 +123,13 @@
       "体験した記録と実績は保存されません",
       "ブラウザで開いているときは、ホーム画面に追加する方法の案内が毎回出るようになりました"
     ],
-    "ver": "4"
+    "ver": "4",
+    "title_en": "Tutorial added",
+    "points_en": [
+      "From “Tutorial” in the menu, place a Hokkaido run by the developer, The Northern Artist, to see how it works",
+      "Nothing from the tutorial is saved",
+      "In the browser, a guide to adding the app to your Home Screen now appears every time"
+    ]
   },
   {
     "id": "2026-12-20-fix1",
@@ -78,7 +140,13 @@
       "「一緒に走った人」に、チーム外の人の名前も入れられるようになりました。あとから記録の画面の「一緒に走った人を直す」で変えられます",
       "スタートとゴールが同じ場所のコース（地図アプリで引いた周回ルートなど）で、線が出ない不具合を直しました"
     ],
-    "ver": "3"
+    "ver": "3",
+    "title_en": "Small fixes and additions",
+    "points_en": [
+      "Adding the same run twice now asks for confirmation. Duplicate runs count once in the total distance (existing ones are detected too)",
+      "“Ran with” can now include people outside the team. Change it later with “Edit who ran with you”",
+      "Fixed courses that start and end at the same spot (like loops planned in map apps) not showing a line"
+    ]
   },
   {
     "id": "2026-12-20-team",
@@ -92,6 +160,15 @@
       "一度取った実績は、記録を消したり付け替えたりしても消えなくなりました",
       "困ったときは、エラーの横の「管理者に報告」から知らせてください"
     ],
-    "ver": "2"
+    "ver": "2",
+    "title_en": "Team Puzzle is here",
+    "points_en": [
+      "Team up with friends and fill one map of Japan together (Menu → “Team Puzzle”)",
+      "Log in with just a 6-digit code sent by email. No password",
+      "Chat with team members. Placed pieces also appear in the chat",
+      "Only the fitted track and run numbers are sent to the team, not the actual route",
+      "Achievements stay earned even if you delete or move runs",
+      "If something goes wrong, use “Report to developer” next to the error"
+    ]
   }
 ]

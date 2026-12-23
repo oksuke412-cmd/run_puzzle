@@ -2,7 +2,7 @@
 const NS = 'http://www.w3.org/2000/svg';
 const DATA_KEY = 'prefpuzzle.data', OLD_KEY = 'prefpuzzle.runs.v1', SEEN = 'prefpuzzle.seen.v1', INST = 'prefpuzzle.install.closed';
 const DATA_VERSION = 3;
-const APP_VERSION = '2026-12-23a';   // 報告メールに入れる版
+const APP_VERSION = '2026-12-23b';   // 報告メールに入れる版
 const $ = id => document.getElementById(id);
 const REG = Ach.REG;
 const FONT = '"Zen Kaku Gothic New","Hiragino Sans","Yu Gothic",sans-serif';
@@ -553,7 +553,7 @@ function fitInto(points, x, y, w, hgt) {
 function poly(g, rings, P, fill, stroke, lw) { g.beginPath(); for (const r of rings) r.forEach((p, i) => { const [a, b] = P(p); i ? g.lineTo(a, b) : g.moveTo(a, b); }); g.closePath(); if (fill) { g.fillStyle = fill; g.fill('evenodd'); } if (stroke) { g.strokeStyle = stroke; g.lineWidth = lw; g.stroke(); } }
 function line(g, pts, P, color, lw) { g.beginPath(); pts.forEach((p, i) => { const [a, b] = P(p); i ? g.lineTo(a, b) : g.moveTo(a, b); }); g.strokeStyle = color; g.lineWidth = lw; g.lineJoin = 'round'; g.lineCap = 'round'; g.stroke(); }
 function canvas(w, hgt) { const c = document.createElement('canvas'); c.width = w; c.height = hgt; return [c, c.getContext('2d')]; }
-function text(g, t, x, y, size, weight, color, align) { g.font = `${weight} ${size}px ${FONT}`; g.fillStyle = color; g.textAlign = align || 'left'; g.fillText(t, x, y); }
+function text(g, t, x, y, size, weight, color, align) { g.font = `${weight} ${size}px ${FONT}`; g.fillStyle = color; g.textAlign = align || 'left'; g.fillText(tr(t), x, y); }
 function japanFrame(x, y, w, hgt) {
   const all = prefs.flatMap(p => p.polys.flat()).flat().map(q => MP(q));
   const x0 = Math.min(...all.map(p => p[0])), x1 = Math.max(...all.map(p => p[0])), y0 = Math.min(...all.map(p => p[1])), y1 = Math.max(...all.map(p => p[1]));
@@ -759,7 +759,7 @@ $('pref').addEventListener('change', doFit);
 async function doFit() {
   const id = +$('pref').value, pr = prefOf(id), my = ++job;
   $('save').disabled = true; $('prev').textContent = '';
-  if (!$('title').value || $('title').value === autoTitle) $('title').value = autoTitle = pr.name + '一周';
+  if (!$('title').value || $('title').value === autoTitle) $('title').value = autoTitle = tr(pr.name + '一周');
   prog(1, 2, pr.name + 'の形に合わせています…');
   try { fitRes = await work({ cmd: 'fit', points: parsed.points, pref: pr }); }
   catch (e) { if (my === job) msg('形合わせに失敗しました：' + e.message, true); return; }
@@ -785,7 +785,7 @@ $('save').addEventListener('click', async () => {
   const xs = tr.map(p => p[0]), ys = tr.map(p => p[1]), lat = ys.reduce((a, b) => a + b, 0) / ys.length;
   const rec = {
     id: 'r' + Date.now().toString(36), pref_id: fitFor.id, pref: fitFor.name, date, start: start ? new Date(start).toISOString() : null, has_time: parsed.hasTime,
-    title: ($('title').value || fitFor.name + '一周').slice(0, 40), source: parsed.source, file: fileName,
+    title: ($('title').value || tr(fitFor.name + '一周')).slice(0, 40), source: parsed.source, file: fileName,
     distance_km: +(parsed.distance / 1000).toFixed(2),
     moving: parsed.moving ? Core.fmtDur(parsed.moving) : '', elapsed: parsed.elapsed ? Core.fmtDur(parsed.elapsed) : '',
     pace: parsed.hasTime ? Core.fmtPace(t, parsed.distance) : '', avg_hr: parsed.avgHr || null,
@@ -903,9 +903,10 @@ $('mNews').addEventListener('click', async () => {
   for (const n of news.slice(0, 30)) {
     const li = h('li', { className: unread.has(n.id) ? 'unread' : '' });
     const head = h('button', { type: 'button', className: 'mh2' }); head.setAttribute('aria-expanded', 'false');
-    const tx = h('span', { className: 'mt' }); tx.append(h('b', {}, vtitle(n)), h('span', { className: 'ms' }, n.title));
+    const en = I18N.lang === 'en' && n.title_en;
+    const tx = h('span', { className: 'mt' }); tx.append(h('b', {}, vtitle(n)), h('span', { className: 'ms' }, en ? n.title_en : n.title));
     head.append(h('span', { className: 'md', ariaLabel: '未読' }), tx, h('small', {}, (n.date || '').slice(5).replace('-', '/')));
-    const body = h('ul', { className: 'mb' }); body.hidden = true; (n.points || []).forEach(p => body.append(h('li', {}, p)));
+    const body = h('ul', { className: 'mb' }); body.hidden = true; ((en && n.points_en) || n.points || []).forEach(p => body.append(h('li', {}, p)));
     head.addEventListener('click', () => {
       body.hidden = !body.hidden; head.setAttribute('aria-expanded', String(!body.hidden));
       if (!body.hidden && li.classList.contains('unread')) { li.classList.remove('unread'); markRead([n.id]); setCount(); }
@@ -975,6 +976,7 @@ async function sendContact(d, info, trap) {
   } catch (e) { contactWhy = 'サーバーまで届きませんでした（お問い合わせの仕組みがまだ置かれていないか、電波が弱いときに出ます）'; return 'fail'; }
 }
 $('mContact').addEventListener('click', () => { openPanel(null); contact(); });
+$('mLang').addEventListener('click', () => { openPanel(null); dialog('Language', 'Language / 言語', '', null, [], I18N.picker(), null); });
 
 // ---------- バックアップ ----------
 // 別のデータ（バックアップやアカウントの写し）を個人の記録に混ぜる。同じ記録は上書き。ただし実際に走った道は消さない
@@ -1051,6 +1053,7 @@ $('instClose').addEventListener('click', () => { $('install').hidden = true; });
   loadNews();
   if (typeof Team !== 'undefined') Team.start();
   if (typeof Tut !== 'undefined') Tut.boot();
+  if (typeof Welcome !== 'undefined') Welcome.boot();
 })();
 
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});

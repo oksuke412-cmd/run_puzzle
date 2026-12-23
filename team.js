@@ -135,7 +135,7 @@ const Team = (() => {
         const nm = h('b', {}, m.author_name || '元メンバー'); if (m.author) nm.style.color = colorOf(view, m.author);
         const head = h('div', { className: 'mh' }); head.append(nm, h('span', {}, t2(m.created_at)));
         if (mine || isOwner(view)) { const d = h('button', { type: 'button', className: 'mdel', ariaLabel: 'この発言を消す' }, '消す'); d.addEventListener('click', () => remove(m)); head.append(d); }
-        li.append(head, h('p', {}, m.body));
+        const bd = h('p', {}, m.body); bd.setAttribute('data-notr', ''); li.append(head, bd);
         ul.append(li);
       }
       if (atEnd || !ul.dataset.drawn) ul.scrollTop = ul.scrollHeight;
@@ -726,7 +726,7 @@ const Team = (() => {
   }
   async function share(t) {
     const link = inviteLink(t.invite_code);
-    const text = `都道府県ランパズルのチーム「${t.name}」に招待します。\n${link}\nホーム画面のアプリで使っている人は、メニュー →「チームパズル」→「チームに参加する」で招待コード ${t.invite_code} を入れてください。`;
+    const text = tr(`都道府県ランパズルのチーム「${t.name}」に招待します。\n${link}\nホーム画面のアプリで使っている人は、メニュー →「チームパズル」→「チームに参加する」で招待コード ${t.invite_code} を入れてください。`);
     try { if (navigator.share) { await navigator.share({ title: 'ランパズルのチームに招待', text }); return; } } catch (e) { if (e && e.name === 'AbortError') return; }
     try { await navigator.clipboard.writeText(text); toast('招待の文をコピーしました。LINEなどに貼って送ってください', null, 4000); }
     catch (e) { await dialog('招待', '招待の文', 'うまくコピーできなかったので、下の文を長押ししてコピーしてください。', null, [], h('textarea', { value: text, rows: 5, style: 'width:100%' })); }
