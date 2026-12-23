@@ -219,10 +219,28 @@ const Team = (() => {
     sel = null; refresh(); showLatest(); openPanel(null); Chat.open(view);
     window.scrollTo({ top: 0, behavior: 'smooth' });
     await reload(id, false);
+    askTrackBackfill();
   }
-  function showLatest() {
-    const last = sorted(reps)[0];
-    if (last) select(last.pref_id);
+  // 1回だけ：前にチームに入れた自分の記録の、実際に走った道をまとめて見せるか聞く（本人が押したときだけ送る）
+  async function askTrackBackfill() {
+    const v = view; if (!v || v.tutorial || !me || noTrackCol || offline()) return;
+    const key = 'prefpuzzle.trackask.' + v.team.id;
+    try { if (localStorage.getItem(key)) return; } catch (e) { return; }
+    const todo = v.ctx.runs.filter(r => r.author === me.id && !r.track).map(r => ({ r, local: data.runs.find(x => x.id === r.id && Array.isArray(x.track) && x.track.length > 1) })).filter(x => x.local);
+    if (!todo.length) return;
+    const ok = await dialog('実際に走った道', '前の記録の道も、チームに見せますか？', `「${v.team.name}」に前に入れた記録のうち${todo.length}件は、実際に走った道がまだチームに見えていません。見せると、メンバーのカードに道と地図が出ます（地図の上の本当の場所がわかります）。あとから1件ずつ隠せます。`, null, [], null, 'まとめて見せる');
+    try { localStorage.setItem(key, '1'); } catch (e) {}
+    if (!ok || view !== v) return;
+    let n = 0;
+    for (const { r, local } of todo) {
+      try { await q(sb.from('team_runs').update({ track: thinTrack(local.track) }).eq('id', r.id)); n++; }
+      catch (e) { if (trackColMissing(e)) { noTrackCol = true; break; } }
+    }
+    toast(`${n}件の記録の道をチームに見せました`, null, 3000);
+    if (view === v) reload(v.team.id, true);
+  }
+  function showLatest() {   // 開いたときはカードを開かない（いちばん上のまま）
+    if (reps.length) closeDetail();
     else { emptyDetail(view ? `チーム「${view.team.name}」には、まだピースがありません。「＋ 記録を追加」から最初の1枚をはめてください。` : 'オレンジのピースをタップすると、軌跡と記録が出ます。'); }
   }
   async function reload(id, quiet) {
@@ -250,7 +268,7 @@ const Team = (() => {
 
   // ---------- ランキング ----------
   // 走行距離・最長の1本・星・仲良しは、描いた人と「一緒に走った人」（メンバーとして選んだ人）の両方に数える。はめたピースと一致率は描いた人だけ
-  const RANKS = [['km', '走行距離'], ['long', '最長の1本'], ['stars', '星の数'], ['pals', '仲良し賞'], ['pieces', 'はめたピース'], ['match', '一致率']];
+  const RANKS = [['km', '走行距離'], ['long', '最長の1本'], ['stars', '星の数'], ['pieces', 'はめたピース'], ['match', '一致率']];
   let rankTab = 'km', rankT = null;
   function people(v) {
     const ps = new Map();
@@ -271,7 +289,6 @@ const Team = (() => {
       if (rankTab === 'km') { const km = Ach.total(p.ran); return { n: km, t: km.toFixed(1), u: 'km' }; }   // 同じ走りの重複は1回分
       if (rankTab === 'long') { let b = null; for (const r of p.ran) if (!b || +r.distance_km > +b.distance_km) b = r; return b ? { n: +b.distance_km, t: (+b.distance_km).toFixed(1) + ' km', u: b.pref } : { n: 0, t: '–', u: '' }; }
       if (rankTab === 'stars') { let n = 0; for (const id of new Set(p.ran.map(r => r.pref_id))) n += (prefOf(id) || {}).diff || 0; return { n, t: '★' + n, u: '' }; }
-      if (rankTab === 'pals') { const n = Ach.uniq(p.ran).filter(r => (r.with_users || []).length || (r.with_names || []).length).length; return { n, t: String(n), u: '回' }; }
       if (rankTab === 'pieces') return { n: p.pieces, t: String(p.pieces), u: 'ピース' };
       let best = null;
       for (const r of p.runs) { const m = matchOf(r); if (m == null) { wait++; continue; } if (!best || m > best.m) best = { m, r }; }
@@ -289,7 +306,6 @@ const Team = (() => {
     $('rankNote').textContent = rankTab === 'km' ? both + '同じ走りは1回分です。'
       : rankTab === 'long' ? both + 'いちばん長い1本の距離です。'
       : rankTab === 'stars' ? both + '描いた県の★（形の難しさ）の合計です。同じ県は1回分です。'
-      : rankTab === 'pals' ? both + '誰かと一緒に走った記録の数です（チーム外の人と走った分も入ります）。'
       : rankTab === 'pieces' ? '地図の代表になっている記録を描いた人で数えます。'
       : 'その人が描いた記録の中で、いちばん高い一致率です。' + (wait ? '　計算中の記録があります。' : '');
     const top = rows.find(r => r.x.n > 0);
@@ -403,6 +419,25 @@ const Team = (() => {
       toast('ルートを共有しました');
     } catch (e) { errToast(e); }
   }
+  // 自分のルートをチームに共有する（どのチームにするか選ぶ）
+  async function shareRoute(rt) {
+    if (!sb) { toast('この端末ではチームパズルが使えません'); return; }
+    if (!me) { toast('チームパズルにログインすると共有できます', null, 4000); openPanel('team'); go('home'); return; }
+    if (!needOnline()) return;
+    try { await loadTeams(); } catch (e) {}
+    if (!teams.length) { toast('まだチームに入っていません', null, 3000); return; }
+    const sel = h('select', { id: 'rtTeam', style: 'width:100%' }); teams.forEach(t => sel.append(h('option', { value: t.id }, t.name)));
+    if (view && !view.tutorial) sel.value = view.team.id;
+    const box = h('div'); box.append(sel);
+    const ok = await dialog('共有ルート', `「${rt.name}」をチームに共有`, '選んだチームのメンバーに、地図の上の本当の場所が入ったコースが見えます。自宅の近くなど、知られたくない場所が入っていないか確かめてください。', null, [], box, '共有する');
+    if (!ok) return;
+    const tid = sel.value;
+    try {
+      const row = await q(sb.from('team_routes').insert({ team_id: tid, author: me.id, name: rt.name.slice(0, 40), note: '', points: thin(rt.points, 2000).map(([lo, la]) => [+(+lo).toFixed(5), +(+la).toFixed(5)]), distance_km: +(+rt.km).toFixed(2) }).select('id,author,author_name,name,note,points,distance_km,created_at').single());
+      if (view && view.team.id === tid && row) { routes = [row, ...(routes || [])]; routesOf = tid; drawRoutes(); }
+      toast(`「${(teams.find(t => t.id === tid) || {}).name || 'チーム'}」に共有しました`);
+    } catch (e) { errToast(e); }
+  }
   async function removeRoute(rt) {
     const ok = await dialog('共有ルート', 'このルートを消しますか？', `「${rt.name}」をチームの共有から消します。`, null, [], null, '消す');
     if (!ok || !needOnline()) return;
@@ -450,6 +485,13 @@ const Team = (() => {
     return p;
   }
   function names(v, r) { return [r.author ? memberName(v, r.author) || r.author_name : r.author_name, ...(r.with_users || []).map(u => memberName(v, u)).filter(Boolean), ...(r.with_names || [])].filter(Boolean).join('・'); }
+  // 表示名を変える（チームの設定から）。全部のチームの名前が変わる
+  async function renameMe(v) {
+    const inp = h('input', { type: 'text', id: 'tMyName', maxLength: 20, value: me.name || '', style: 'width:100%' });
+    const ok = await dialog('表示名', '自分の名前を変える', '20文字まで。参加しているすべてのチームで、この名前になります。', null, [], inp, '変える');
+    const n = inp.value.trim(); if (!ok || !n || n === me.name) return;
+    await act(() => q(sb.rpc('set_display_name', { p_name: n })), async () => { me.name = n; me.named = true; st.named = true; st.myName = n; persist(); if (view) await reload(view.team.id, true); toast('表示名を「' + n + '」にしました'); });
+  }
   // 実際に走った道を見せる・隠す（入れられるのは描いた本人だけ。管理役は隠すことだけできる）
   function trackBtn(v, r) {
     if (!me || noTrackCol) return null;
@@ -866,7 +908,7 @@ const Team = (() => {
       const r = h('div', { className: 'trow' }); r.append(avatar(v, m.user_id, m.name));
       const nm = h('span', { className: 'tx' }, m.name); if (m.user_id === v.team.owner) nm.append(h('span', { className: 'owner' }, '管理役'));
       r.append(nm);
-      if (m.user_id === me.id) r.append(h('span', { className: 'r' }, 'あなた'));
+      if (m.user_id === me.id) { const e = h('button', { type: 'button', className: 'more', style: 'width:auto;padding:0 12px;font-size:13px' }, '名前を変える'); e.addEventListener('click', () => renameMe(v)); r.append(e); }
       else if (owner) {
         const more = h('button', { type: 'button', className: 'more', ariaLabel: m.name + 'さんの操作' }, '…');
         more.addEventListener('click', () => dialog('メンバー', `${m.name}さん`, '管理役だけができる操作です。', null, [['管理役を渡す', () => { setTimeout(() => transfer(v, m), 0); return true; }, true], ['チームから外す', () => { setTimeout(() => kick(v, m), 0); return true; }, true]], null, null));
@@ -930,6 +972,7 @@ const Team = (() => {
     [
       ['個人の地図', '記録はこの端末の中に保存されます。ログインして「写しを預ける」をオンにしているときだけ、実際に走った道を除いた記録（日付・距離・タイム・心拍・県の形にはめた軌跡・実績）をサーバーに預けます。読めるのは本人だけです。'],
       ['チーム', 'チームに入れた記録、表示名、参加しているチームを保存します。実際に走った道は、記録を入れるときに「見せる」を選んだときだけ入ります（あとから隠せます）。共有ルートも含めて、見られるのはそのチームのメンバーだけです。チームを抜けると、その人の実際に走った道と共有ルートは消えます。'],
+      ['自分のルート', '「ルートを作る」で作ったルートや保存したコースは、この端末の中だけに保存します。ルートを作るときは、道のデータを読み込むために、その地図の範囲が OpenStreetMap のサーバーに伝わります。'],
       ['メールアドレス', 'ログインのためだけに保存します。ほかの人には見えません。'],
       ['消し方', '記録は「この記録を消す」、チームの記録は「チームを抜ける」で自分のピースごと消せます。預けた写しは、写しのチェックを外すと消えます。全部まとめて消すときは「アカウントを消す」です。'],
       ['保存先', 'Supabaseというサービスのサーバーです。'],
@@ -960,5 +1003,5 @@ const Team = (() => {
     }
   }
 
-  return { trackBtn, routeMap, matchChanged, editWith, start, drawBar, addOptions, addRun, earned, byline, names, can, repLog, setRep, removeRun, moveRun, copyToPersonal, personalChanged, close, render };
+  return { shareRoute, saveGpx, trackBtn, routeMap, matchChanged, editWith, start, drawBar, addOptions, addRun, earned, byline, names, can, repLog, setRep, removeRun, moveRun, copyToPersonal, personalChanged, close, render };
 })();

@@ -375,6 +375,6 @@
     const p = Math.round(sec / (meters / 1000)); return Math.floor(p / 60) + ':' + String(p % 60).padStart(2, '0');
   }
 
-  const api = { parseFIT, parseGPX, parseTCX, parseFile, fitToPref, rankPrefs, matchRate, fmtDur, fmtPace };
+  const api = { parseFIT, parseGPX, parseTCX, parseFile, fitToPref, rankPrefs, matchRate, simplify, fmtDur, fmtPace };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Core = api;
 })(typeof self !== 'undefined' ? self : this);

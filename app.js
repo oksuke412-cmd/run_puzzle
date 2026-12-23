@@ -2,7 +2,7 @@
 const NS = 'http://www.w3.org/2000/svg';
 const DATA_KEY = 'prefpuzzle.data', OLD_KEY = 'prefpuzzle.runs.v1', SEEN = 'prefpuzzle.seen.v1', INST = 'prefpuzzle.install.closed';
 const DATA_VERSION = 3;
-const APP_VERSION = '2026-12-22g';   // 報告メールに入れる版
+const APP_VERSION = '2026-12-23a';   // 報告メールに入れる版
 const $ = id => document.getElementById(id);
 const REG = Ach.REG;
 const FONT = '"Zen Kaku Gothic New","Hiragino Sans","Yu Gothic",sans-serif';
@@ -719,7 +719,7 @@ let parsed = null, fitRes = null, fitFor = null, fileName = '', job = 0, autoTit
 const msg = (t, err) => { $('addMsg').textContent = t; $('addMsg').className = 'msg' + (err ? ' err' : ''); };
 const prog = (i, n, label) => { $('progRow').hidden = false; $('prog').style.width = (100 * i / n) + '%'; $('progTxt').textContent = label; };
 function resetAdd() { parsed = fitRes = fitFor = lastRank = null; $('title').value = autoTitle = ''; $('withNames').value = ''; $('file').value = ''; $('pick').hidden = true; $('progRow').hidden = true; $('prev').textContent = ''; $('ranks').textContent = ''; $('notime').hidden = true; $('weak').hidden = true; $('save').disabled = true; $('save').textContent = 'ピースをはめる'; msg(''); }
-const panels = ['add', 'draft', 'menu', 'team'];
+const panels = ['add', 'draft', 'menu', 'team', 'build', 'mine'];
 function openPanel(id) { panels.forEach(p => $(p).hidden = p !== id); $('openMenu').setAttribute('aria-expanded', String(id === 'menu')); if (id) $(id).scrollIntoView({ behavior: 'smooth', block: 'start' }); }
 
 $('openAdd').addEventListener('click', () => { resetAdd(); if (typeof Team !== 'undefined') Team.addOptions(); openPanel('add'); });
@@ -817,16 +817,17 @@ $('dClose').addEventListener('click', () => { djob++; openPanel(null); });
 
 // 下書きチェック（保存しない）
 let dParsed = null, djob = 0;
-function resetDraft() { dParsed = null; $('dFile').value = ''; $('dMsg').textContent = ''; $('dProgRow').hidden = true; $('dRanks').hidden = true; $('dPickRow').hidden = true; $('dPrev').textContent = ''; }
+function resetDraft() { dParsed = null; $('dSave').hidden = true; $('dFile').value = ''; $('dMsg').textContent = ''; $('dProgRow').hidden = true; $('dRanks').hidden = true; $('dPickRow').hidden = true; $('dPrev').textContent = ''; }
 $('dFile').addEventListener('change', async () => {
   const f = $('dFile').files[0]; if (!f) return;
   const my = ++djob; $('dPrev').textContent = ''; $('dRanks').hidden = true; $('dPickRow').hidden = true;
-  try { dParsed = await readTrack(f); } catch (e) { $('dMsg').textContent = e.message || 'ファイルを読めませんでした'; return; }
+  try { dParsed = await readTrack(f); dParsed.name = f.name.replace(/\.(gpx|fit|tcx)$/i, '').slice(0, 40); } catch (e) { $('dMsg').textContent = e.message || 'ファイルを読めませんでした'; return; }
+  $('dSave').hidden = false;
   await runDraft(my, `${(dParsed.distance / 1000).toFixed(2)} km のコースを読み込みました。調べています…`);
 });
 // 共有ルートなど、読み込み済みの点からも試せるようにする
 async function draftPoints(points, km, name) {
-  resetDraft(); openPanel('draft'); dParsed = { points, distance: km * 1000 };
+  resetDraft(); openPanel('draft'); requestAnimationFrame(() => $('draft').scrollIntoView({ block: 'start' })); dParsed = { points, distance: km * 1000, name }; $('dSave').hidden = false;
   await runDraft(++djob, `「${name}」（${km} km）を調べています…`);
 }
 async function runDraft(my, note) {
@@ -852,7 +853,11 @@ async function draftFit(id) {
   let f; try { f = await work({ cmd: 'fit', points: dParsed.points, pref: pr }); } catch (e) { return; }
   if (my !== djob) return;
   $('dProgRow').hidden = true;
-  $('dPrev').append(fig(miniSvg(pr.polys.flat(), f.fitted, 10, 0), `${pr.name}に重ねた形（ずれ ${(f.score * 100).toFixed(1)}%。小さいほど似ている）`), fig(miniSvg([], f.track, 14, 1), 'コース'));
+  const cf = fig(miniSvg([], f.track, 14, 1), 'コース（押すと大きな地図）'), holder = h('div', { className: 'tm' });
+  holder.append(cf.querySelector('svg')); cf.prepend(holder); cf.classList.add('tfig');
+  cf.addEventListener('click', () => { if (navigator.onLine === false) { toast('地図は電波がつながっているときに見られます'); return; } Team.routeMap({ points: dParsed.points, name: dParsed.name || 'コース', author_name: '下書き', distance_km: dParsed.distance / 1000 }); });
+  $('dPrev').append(fig(miniSvg(pr.polys.flat(), f.fitted, 10, 0), `${pr.name}に重ねた形（ずれ ${(f.score * 100).toFixed(1)}%。小さいほど似ている）`), cf);
+  clearMiniMaps(); miniMap(holder, dParsed.points);
 }
 
 // ---------- お知らせ（news.json に新しい順で書く。読んでいないものがあれば、メニューに印を付ける） ----------
@@ -1040,7 +1045,7 @@ $('instClose').addEventListener('click', () => { $('install').hidden = true; });
   const first = !loadSeen();
   if (first) saveSeen(new Set(unlocked.keys()));   // 初めて開いたときは、今ある実績を「見た」ことにする
   refresh(); $('status').textContent = '';
-  const last = sorted(reps)[0]; if (last) select(last.pref_id);
+  closeDetail(); window.scrollTo(0, 0);   // 開いたときはカードを開かず、いちばん上のまま
   showInstall();
   if (!first) { const fresh = newlyUnlocked(); if (fresh.length) await celebrate(fresh, 'update'); }
   loadNews();

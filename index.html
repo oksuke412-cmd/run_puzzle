@@ -105,6 +105,8 @@ header p{margin:8px 0 0;color:var(--soft)}
 .tiles .ico{font-size:24px;line-height:1}
 .tiles .t1{background:#0a2730;color:#fff}.tiles .t1 small{color:#cfe7ee}
 .tiles .t2{background:var(--done);color:#fff}.tiles .t2 small{color:#ffe7e0}
+.tiles .t3{background:#3b7d8c;color:#fff}.tiles .t3 small{color:#d9eef2}
+.tiles .t3{grid-column:1 / -1;min-height:76px;flex-direction:row;align-items:center;gap:12px;justify-content:flex-start}
 @media (prefers-color-scheme:dark){.tiles .t1{background:#183a44}}
 .mlist{border:1px solid var(--hover);border-radius:14px;overflow:hidden;max-width:640px}
 .mlist button{display:flex;width:100%;align-items:center;gap:12px;padding:10px 14px;border-radius:0;background:transparent;color:var(--ink);border-top:1px solid var(--hover);text-align:left;font-weight:500;min-height:60px}
@@ -119,7 +121,10 @@ header p{margin:8px 0 0;color:var(--soft)}
 .tm .tmap{position:absolute;inset:0;border-radius:14px;overflow:hidden;z-index:0;background:transparent}
 .tm .tmap .leaflet-control-attribution{font-size:9px;padding:0 4px}
 .tm.withmap>svg{visibility:hidden}
-.rcard figure .tm .tmap svg{background:none;border-radius:0;width:auto;height:auto;display:inline;max-width:none}
+.rcard figure .tm .tmap svg,#dPrev figure .tm .tmap svg{background:none;border-radius:0;width:auto;height:auto;display:inline;max-width:none}
+.bmap{height:min(60vh,340px);border-radius:16px;overflow:hidden;background:#dde7ea;margin:4px 0 8px}
+#bKm{flex:1 1 160px}
+.route.on{outline:3px solid var(--done)}
 .cform{text-align:left}
 .cform label{display:block;font-size:13px;color:var(--soft);margin:10px 0 4px}
 .cform select,.cform input[type=text],.cform input[type=email],.cform textarea{width:100%;font:inherit;font-size:16px;border-radius:10px;border:1px solid var(--edge);background:var(--sea);color:var(--ink);padding:8px 12px;min-height:44px}
@@ -256,10 +261,12 @@ body.teamview #backup,body.tutview #backup{display:none}
    <div class="tiles">
     <button id="mTeam" class="tile t1" type="button"><span class="ico" id="mTeamIco" aria-hidden="true">👥</span><span><b id="mTeamT">チームパズル</b><small id="mTeamS">友達と1枚の地図を埋める</small></span></button>
     <button id="mDraft" class="tile t2" type="button"><span class="ico" aria-hidden="true">🧭</span><span><b>下書きチェック</b><small>走る前に何県に見えるか試す</small></span></button>
+    <button id="mBuild" class="tile t3" type="button"><span class="ico" aria-hidden="true">✏️</span><span><b>ルートを作る</b><small>近くの道で県の形を描く</small></span></button>
    </div>
    <p class="mlab">見る・残す</p>
    <div class="mlist">
     <button id="mNews" type="button"><span class="i" aria-hidden="true">📣</span><span><b>お知らせ</b><small id="newsSub">アップデートの内容</small></span><span class="r" aria-hidden="true">›</span></button>
+    <button id="mMine" type="button"><span class="i" aria-hidden="true">🗂️</span><span><b>自分のルート</b><small id="mMineSub">作ったコースを保存しておく</small></span><span class="r" aria-hidden="true">›</span></button>
     <button id="mProgress" type="button"><span class="i" aria-hidden="true">🗾</span><span><b>途中経過の画像</b><small>今の日本地図を画像で保存</small></span><span class="r" aria-hidden="true">›</span></button>
     <button id="mBackup" type="button"><span class="i" aria-hidden="true">💾</span><span><b>バックアップ</b><small>記録をファイルに書き出す・戻す</small></span><span class="r" aria-hidden="true">›</span></button>
    </div>
@@ -274,14 +281,35 @@ body.teamview #backup,body.tutview #backup{display:none}
   </div>
   <div id="draft" class="panel" hidden>
    <h2>下書きチェック</h2>
-   <p class="hint">地図アプリで引いた計画ルートや、走った記録のファイル（GPX・FIT・TCX）を読み込むと、何県に見えるかを試せます。ここで読み込んだものは保存されません。</p>
+   <p class="hint">地図アプリで引いた計画ルートや、走った記録のファイル（GPX・FIT・TCX）を読み込むと、何県に見えるかを試せます。ここで読み込んだものは、「自分のルートに保存」を押したときだけ、この端末に保存します。</p>
    <div class="row"><input id="dFile" type="file" accept=".fit,.gpx,.tcx,application/octet-stream,application/gpx+xml"></div>
    <p id="dMsg" class="msg"></p>
    <div class="row" id="dProgRow" hidden><div class="bar"><i id="dProg"></i></div><span id="dProgTxt" class="note"></span></div>
    <ol id="dRanks" class="ranks" hidden></ol>
    <div class="row" id="dPickRow" hidden><label for="dPref">ほかの県と重ねてみる</label><select id="dPref"></select></div>
    <div class="prev" id="dPrev"></div>
-   <div class="row"><button id="dClose" class="sub" type="button">閉じる</button></div>
+   <div class="row"><button id="dSave" class="sub" type="button" hidden>自分のルートに保存</button><button id="dClose" class="sub" type="button">閉じる</button></div>
+  </div>
+
+  <div id="build" class="panel" hidden>
+   <h2>ルートを作る</h2>
+   <p class="note" style="margin:0 0 10px">地図を押して、走りたいあたりを決めます（緑の点の近くがスタートになります）。県と距離を選んで「作る」を押すと、近くの道で県の形を描いたルートを3つまで作ります。道のデータは OpenStreetMap から読み込むので、そのとき地図の範囲が OpenStreetMap のサーバーに伝わります。計算はこの端末の中で行います。</p>
+   <div id="bMap" class="bmap"></div>
+   <div class="row"><button id="bHere" class="sub" type="button">現在地にする</button><span class="note" id="bWhere"></span></div>
+   <div class="row"><label for="bPref">県</label><select id="bPref"></select></div>
+   <div class="row"><label for="bKm">距離</label><input id="bKm" type="range" min="5" max="30" step="1" value="15"><b id="bKmT">15 km</b></div>
+   <div class="row"><button id="bGo" type="button">作る</button><button id="bClose" class="sub" type="button">閉じる</button></div>
+   <div class="row" id="bProgRow" hidden><div class="bar"><i id="bProg"></i></div><span id="bProgTxt" class="note"></span></div>
+   <p id="bMsg" class="msg"></p>
+   <div id="bRes" class="routes"></div>
+   <p class="note" style="margin-top:10px">道路の地図データ：© OpenStreetMap contributors。信号・歩道・夜の明るさまでは見ていません。走る前に、地図で道を確かめてください。</p>
+  </div>
+
+  <div id="mine" class="panel" hidden>
+   <h2>自分のルート</h2>
+   <p class="note" style="margin:0 0 10px">作ったルートや、下書きチェックで読み込んだコースを保存しておけます。本当の場所が入るので、この端末の中だけに保存します（チームに共有したときだけ、そのチームのメンバーに見えます）。30本まで。</p>
+   <div id="mineList" class="routes"></div>
+   <div class="row"><button id="mineClose" class="sub" type="button">閉じる</button></div>
   </div>
 
   <div id="add" class="panel" hidden>
@@ -576,5 +604,6 @@ footer p{margin:0 0 6px;max-width:70ch}
 <script src="app.js"></script>
 <script src="team.js"></script>
 <script src="tutorial.js"></script>
+<script src="myroutes.js"></script>
 </body>
 </html>
