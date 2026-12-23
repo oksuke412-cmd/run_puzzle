@@ -190,7 +190,7 @@ const Team = (() => {
     if (!noTrackCol) { try { return await q(sb.from('team_runs').select(cols + ',track').eq('team_id', id).limit(5000)); } catch (e) { if (!trackColMissing(e)) throw e; noTrackCol = true; } }
     return q(sb.from('team_runs').select(cols).eq('team_id', id).limit(5000));
   }
-  const thinTrack = t => thin(t, 2000).map(([lo, la]) => [+(+lo).toFixed(5), +(+la).toFixed(5)]);
+  const thinTrack = t => round5(thin(t, 2000));
   async function fetchTeam(id) {
     const [team, members, rws, rps, ach, log, cols] = await Promise.all([
       q(sb.from('teams').select('id,name,owner,invite_code').eq('id', id).maybeSingle()),
@@ -288,7 +288,7 @@ const Team = (() => {
     const val = p => {
       if (rankTab === 'km') { const km = Ach.total(p.ran); return { n: km, t: km.toFixed(1), u: 'km' }; }   // 同じ走りの重複は1回分
       if (rankTab === 'long') { let b = null; for (const r of p.ran) if (!b || +r.distance_km > +b.distance_km) b = r; return b ? { n: +b.distance_km, t: (+b.distance_km).toFixed(1) + ' km', u: b.pref } : { n: 0, t: '–', u: '' }; }
-      if (rankTab === 'stars') { let n = 0; for (const id of new Set(p.ran.map(r => r.pref_id))) n += (prefOf(id) || {}).diff || 0; return { n, t: '★' + n, u: '' }; }
+      if (rankTab === 'stars') { let n = 0; for (const id of new Set(p.ran.map(r => r.pref_id))) { const pr = prefOf(id) || {}; n += pr.diff || 0; if (pr.polys && p.ran.some(r => r.pref_id === id && (isleInfo(r, pr) || {}).full)) n += 1; } return { n, t: '★' + n, u: '' }; }
       if (rankTab === 'pieces') return { n: p.pieces, t: String(p.pieces), u: 'ピース' };
       let best = null;
       for (const r of p.runs) { const m = matchOf(r); if (m == null) { wait++; continue; } if (!best || m > best.m) best = { m, r }; }
@@ -359,16 +359,18 @@ const Team = (() => {
     $('rmapNote').textContent = '地図：国土地理院（地理院タイル）。緑の S がスタート、数字は何km地点か。現在地はこの端末の中だけで使い、どこにも送りません。';
     $('rmap').hidden = false; document.body.style.overflow = 'hidden';
     if (rm) rm.remove();
-    const ll = rt.points.map(([lo, la]) => [la, lo]);
+    const ll = rt.points.map(([lo, la]) => [la, lo]), lls = llOf(rt.points);
     rm = L.map('rmapMap', { zoomControl: true, attributionControl: true });
     L.tileLayer('https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png', { maxZoom: 18, attribution: '<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">国土地理院</a>' }).addTo(rm);
-    L.polyline(ll, { color: '#ffffff', weight: 9, opacity: .9 }).addTo(rm);
-    const line = L.polyline(ll, { color: '#ff5a36', weight: 5 }).addTo(rm);
+    L.polyline(lls, { color: '#ffffff', weight: 9, opacity: .9 }).addTo(rm);
+    const line = L.polyline(lls, { color: '#ff5a36', weight: 5 }).addTo(rm);
+    // 島へ移動するところ（ウォッチを止めて移動）は点線で示す
+    rt.points.forEach((p, i) => { if (i && p[2] === 1) L.polyline([ll[i - 1], ll[i]], { color: '#0a2730', weight: 2, dashArray: '4 6', opacity: .7 }).addTo(rm); });
     const lab = (p, t, cls, w) => L.marker(p, { icon: L.divIcon({ className: '', html: `<div class="kmlab ${cls || ''}">${t}</div>`, iconSize: [w || 26, 20], iconAnchor: [(w || 26) / 2, 10] }), keyboard: false }).addTo(rm);
     // 1kmごとの印（長いコースは間を空ける）
     const step = rt.distance_km > 30 ? 5 : rt.distance_km > 15 ? 2 : 1;
     let d = 0, next = step;
-    for (let i = 1; i < rt.points.length; i++) { d += hav(rt.points[i - 1], rt.points[i]); if (d / 1000 >= next) { lab(ll[i], next); next += step; } }
+    for (let i = 1; i < rt.points.length; i++) { if (rt.points[i][2] === 1) { lab(ll[i], 'S', 's', 22); continue; } d += hav(rt.points[i - 1], rt.points[i]); if (d / 1000 >= next) { lab(ll[i], next); next += step; } }
     const s0 = rt.points[0], g = rt.points[rt.points.length - 1];
     if (hav(s0, g) > 150) lab(ll[ll.length - 1], 'G', 'g', 22);
     lab(ll[0], 'S', 's', 22);
@@ -390,8 +392,9 @@ const Team = (() => {
 
   const esc = t => String(t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' }[c]));
   function saveGpx(rt) {
-    const body = rt.points.map(([lo, la]) => `<trkpt lat="${la}" lon="${lo}"></trkpt>`).join('\n');
-    const x = `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="都道府県ランパズル" xmlns="http://www.topografix.com/GPX/1/1">\n<trk><name>${esc(rt.name)}</name><trkseg>\n${body}\n</trkseg></trk>\n</gpx>\n`;
+    // 島のある県のルートは、輪ごとに trkseg を分ける（時計では1つずつ順に走る）
+    const body = Core.pieces(rt.points).map(pc => '<trkseg>\n' + pc.map(([lo, la]) => `<trkpt lat="${la}" lon="${lo}"></trkpt>`).join('\n') + '\n</trkseg>').join('\n');
+    const x = `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="都道府県ランパズル" xmlns="http://www.topografix.com/GPX/1/1">\n<trk><name>${esc(rt.name)}</name>\n${body}\n</trk>\n</gpx>\n`;
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([x], { type: 'application/gpx+xml' }));
     a.download = `${rt.name.replace(/[\\/:*?"<>|&#'%]/g, '').trim() || 'route'}.gpx`;
     document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
@@ -411,7 +414,7 @@ const Team = (() => {
     if (!f) { toast('ファイルを選んでください'); return; }
     if (!nm) { toast('ルートの名前を入れてください'); return; }
     let t; try { t = await readTrack(f); } catch (e) { toast(e.message || 'ファイルを読めませんでした', null, 4000); return; }
-    const points = thin(t.points, 2000).map(([lo, la]) => [+lo.toFixed(5), +la.toFixed(5)]);
+    const points = round5(thin(t.points, 2000));
     const v = view;
     try {
       const row = await q(sb.from('team_routes').insert({ team_id: v.team.id, author: me.id, name: nm, note: note.value.trim(), points, distance_km: +(t.distance / 1000).toFixed(2) }).select('id,author,author_name,name,note,points,distance_km,created_at').single());
@@ -433,7 +436,7 @@ const Team = (() => {
     if (!ok) return;
     const tid = sel.value;
     try {
-      const row = await q(sb.from('team_routes').insert({ team_id: tid, author: me.id, name: rt.name.slice(0, 40), note: '', points: thin(rt.points, 2000).map(([lo, la]) => [+(+lo).toFixed(5), +(+la).toFixed(5)]), distance_km: +(+rt.km).toFixed(2) }).select('id,author,author_name,name,note,points,distance_km,created_at').single());
+      const row = await q(sb.from('team_routes').insert({ team_id: tid, author: me.id, name: rt.name.slice(0, 40), note: '', points: round5(thin(rt.points, 2000)), distance_km: +(+rt.km).toFixed(2) }).select('id,author,author_name,name,note,points,distance_km,created_at').single());
       if (view && view.team.id === tid && row) { routes = [row, ...(routes || [])]; routesOf = tid; drawRoutes(); }
       toast(`「${(teams.find(t => t.id === tid) || {}).name || 'チーム'}」に共有しました`);
     } catch (e) { errToast(e); }

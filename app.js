@@ -2,7 +2,7 @@
 const NS = 'http://www.w3.org/2000/svg';
 const DATA_KEY = 'prefpuzzle.data', OLD_KEY = 'prefpuzzle.runs.v1', SEEN = 'prefpuzzle.seen.v1', INST = 'prefpuzzle.install.closed';
 const DATA_VERSION = 3;
-const APP_VERSION = '2026-12-23b';   // 報告メールに入れる版
+const APP_VERSION = '2026-12-23c';   // 報告メールに入れる版
 const $ = id => document.getElementById(id);
 const REG = Ach.REG;
 const FONT = '"Zen Kaku Gothic New","Hiragino Sans","Yu Gothic",sans-serif';
@@ -13,7 +13,14 @@ const MP = ([lon, lat]) => [(lon - 128.4) * 10, -(merc(lat) - merc(45.8)) * 10];
 const el = (tag, attrs = {}, txt) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (txt != null) e.textContent = txt; return e; };
 const h = (tag, attrs = {}, txt) => { const e = document.createElement(tag); for (const k in attrs) e[k] = attrs[k]; if (txt != null) e.textContent = txt; return e; };
 const pathD = (rings, P) => rings.map(r => 'M' + r.map(p => P(p).map(v => v.toFixed(2)).join(',')).join('L') + 'Z').join('');
-const lineD = (pts, P) => 'M' + pts.map(p => P(p).map(v => v.toFixed(2)).join(',')).join('L');
+// 点の3つ目が 1 なら、そこで線を切る（島へ移動したところ）
+const lineD = (pts, P) => pts.map((p, i) => (i === 0 || p[2] === 1 ? 'M' : 'L') + P(p).map(v => v.toFixed(2)).join(',')).join('');
+const llOf = pts => Core.pieces(pts).map(pc => pc.map(([lo, la]) => [la, lo]));   // Leaflet 用（輪ごとの線）
+const round5 = pts => pts.map(p => p[2] === 1 ? [+(+p[0]).toFixed(5), +(+p[1]).toFixed(5), 1] : [+(+p[0]).toFixed(5), +(+p[1]).toFixed(5)]);
+// 本島と、一緒に描ける島の輪郭（図を大きく見せる範囲に使う）
+const focusRings = pr => [Core.mainRing(pr), ...Core.isleRings(pr).map(o => o.ring)];
+// 島の描けぐあい：{ all:[名前], got:[名前], full }
+function isleInfo(r, pr) { const all = Core.isleRings(pr); if (!all.length) return null; const got = all.filter(o => (r.isl || []).includes(o.key)); return { all: all.map(o => o.name), got: got.map(o => o.name), full: got.length === all.length }; }
 const ymd = ms => { const d = new Date(ms); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
 const wait = ms => new Promise(r => setTimeout(r, ms));
 const hav = (a, b) => Math.hypot((a[0] - b[0]) * 111320 * Math.cos((a[1] + b[1]) * Math.PI / 360), (a[1] - b[1]) * 110574);
@@ -109,8 +116,8 @@ function toast(t, action, ms) {
   x.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => x.hidden = true, ms || 1800);
 }
 
-function miniSvg(rings, line, pad, bar) {
-  const all = rings.flat().concat(line || []);
+function miniSvg(rings, line, pad, bar, focus) {
+  const all = (focus || rings).flat().concat(line || []);
   const lat0 = all.reduce((s, p) => s + p[1], 0) / all.length, k = Math.cos(lat0 * Math.PI / 180);
   const xs = all.map(p => p[0] * k), ys = all.map(p => p[1]);
   const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
@@ -121,6 +128,13 @@ function miniSvg(rings, line, pad, bar) {
   if (line) svg.append(el('path', { d: lineD(line, P), fill: 'none', stroke: 'var(--done)', 'stroke-width': 2.2, 'stroke-linejoin': 'round' }));
   if (bar) { const px = bar / 111.32 * S, yb = H - 10; svg.append(el('path', { d: `M${pad} ${yb}h${px.toFixed(1)}`, stroke: 'var(--ink)', 'stroke-width': 2 })); svg.append(el('text', { x: pad, y: yb - 5, 'font-size': 12, fill: 'var(--ink)' }, bar + ' km')); }
   return svg;
+}
+function isleLine(ii, hint) {
+  const p = h('p', { className: 'isles' + (ii.full ? ' full' : '') });
+  p.append(h('b', {}, ii.full ? '島まで完全版' : `島 ${ii.got.length} / ${ii.all.length}`));
+  for (const n of ii.all) p.append(h('span', { className: ii.got.includes(n) ? 'on' : '' }, (ii.got.includes(n) ? '✓ ' : '') + n));
+  if (hint && !ii.full) p.append(h('small', {}, '本島を描いたあとウォッチを一時停止して、地図の上で島の位置まで移動してから島の形を描くと、島も入ります。島がなくてもピースははまります。'));
+  return p;
 }
 const fig = (svg, cap) => { const f = h('figure'); f.append(svg, h('figcaption', {}, cap)); return f; };
 const stats = r => [['距離', r.distance_km + ' km'], [r.moving ? 'タイム' : '経過時間', r.moving || r.elapsed || '–'], ['平均ペース', r.pace ? r.pace + ' /km' : '–'], ['平均心拍', r.avg_hr ? r.avg_hr + ' bpm' : '–']];
@@ -188,7 +202,7 @@ function miniMap(holder, track) {
     const m = L.map(div, { zoomControl: false, dragging: false, touchZoom: false, scrollWheelZoom: false, doubleClickZoom: false, boxZoom: false, keyboard: false, tap: false, attributionControl: true });
     m.attributionControl.setPrefix(false);
     L.tileLayer(GSI, { maxZoom: 18, attribution: '国土地理院' }).addTo(m);
-    const ll = track.map(([lo, la]) => [la, lo]);
+    const ll = llOf(track);
     L.polyline(ll, { color: '#ffffff', weight: 6, opacity: .9 }).addTo(m);
     const pl = L.polyline(ll, { color: '#ff5a36', weight: 3 }).addTo(m);
     m.fitBounds(pl.getBounds(), { padding: [8, 8] }); miniMaps.push(m);
@@ -245,7 +259,7 @@ function runCard(r, pr, isRep) {
   const sub = h('p', { className: 'sub' }, `${r.date}　${r.title}`); if (isRep) sub.append(h('span', { className: 'rep' }, '代表'));
   a.append(x, head, sub);
   const m = h('div', { className: 'minis' });
-  m.append(fig(miniSvg(pr.polys.flat(), r.fitted, 10, 0), '県の形にはめた軌跡'));
+  m.append(fig(miniSvg(pr.polys.flat(), r.fitted, 10, 0, focusRings(pr)), '県の形にはめた軌跡'));
   if (r.track) {
     const f = fig(miniSvg([], r.track, 14, 1), '実際に走った道（押すと大きな地図）'), holder = h('div', { className: 'tm' });
     holder.append(f.querySelector('svg')); f.prepend(holder); f.classList.add('tfig');
@@ -256,6 +270,7 @@ function runCard(r, pr, isRep) {
   }
   else if (!view) m.append(h('p', { className: 'note' }, '実際に走った道は、この端末にはありません（アカウントの写しには入れていないため）。バックアップファイルから戻すと表示されます。'));
   a.append(m);
+  { const ii = isleInfo(r, pr); if (ii) a.append(isleLine(ii)); }
   if (view && view.tutorial) { const p = h('p', { className: 'byline' }); p.append(h('b', {}, '描いた人　'), r.author_name); a.append(p); }
   else if (view) a.append(Team.byline(view, r));
   else if ((r.with_names || []).length) { const p = h('p', { className: 'byline' }); p.append(h('b', {}, '一緒に走った人　'), r.with_names.join('、')); a.append(p); }
@@ -332,7 +347,7 @@ async function moveRun(r) {
   // 実際に走った道がない記録（チームの記録や、写しから戻した記録）は、はめた形からはめ直す。形は拡大・回転・移動しかしていないので同じ形になる
   try { f = await work({ cmd: 'fit', points: r.track || r.fitted, pref: to }); } catch (e) { toast('付け替えに失敗しました'); return; }
   const from = r.pref_id;
-  const upd = { pref_id: to.id, pref: to.name, fitted: r.track ? f.fitted : thin(f.fitted, 800), score: +f.score.toFixed(4), fit: { scale: +(r.track ? f.scale : f.scale * r.fit.scale).toFixed(1), rotation_deg: +(r.track ? f.rotation_deg : f.rotation_deg + r.fit.rotation_deg).toFixed(1), error_km: +f.error_km.toFixed(1) } };
+  const upd = { pref_id: to.id, pref: to.name, fitted: r.track ? f.fitted : thin(f.fitted, 800), isl: f.isl || [], score: +f.score.toFixed(4), fit: { scale: +(r.track ? f.scale : f.scale * r.fit.scale).toFixed(1), rotation_deg: +(r.track ? f.rotation_deg : f.rotation_deg + r.fit.rotation_deg).toFixed(1), error_km: +f.error_km.toFixed(1) } };
   if (r.title === prefOf(from).name + '一周') upd.title = to.name + '一周';
   if (view) { await Team.moveRun(view, r, upd); return; }
   Object.assign(r, upd);
@@ -551,7 +566,7 @@ function fitInto(points, x, y, w, hgt) {
   return { S, P: ([lon, lat]) => [ox + (lon * k - x0) * S, oy + (y1 - lat) * S] };
 }
 function poly(g, rings, P, fill, stroke, lw) { g.beginPath(); for (const r of rings) r.forEach((p, i) => { const [a, b] = P(p); i ? g.lineTo(a, b) : g.moveTo(a, b); }); g.closePath(); if (fill) { g.fillStyle = fill; g.fill('evenodd'); } if (stroke) { g.strokeStyle = stroke; g.lineWidth = lw; g.stroke(); } }
-function line(g, pts, P, color, lw) { g.beginPath(); pts.forEach((p, i) => { const [a, b] = P(p); i ? g.lineTo(a, b) : g.moveTo(a, b); }); g.strokeStyle = color; g.lineWidth = lw; g.lineJoin = 'round'; g.lineCap = 'round'; g.stroke(); }
+function line(g, pts, P, color, lw) { g.beginPath(); pts.forEach((p, i) => { const [a, b] = P(p); i && p[2] !== 1 ? g.lineTo(a, b) : g.moveTo(a, b); }); g.strokeStyle = color; g.lineWidth = lw; g.lineJoin = 'round'; g.lineCap = 'round'; g.stroke(); }
 function canvas(w, hgt) { const c = document.createElement('canvas'); c.width = w; c.height = hgt; return [c, c.getContext('2d')]; }
 function text(g, t, x, y, size, weight, color, align) { g.font = `${weight} ${size}px ${FONT}`; g.fillStyle = color; g.textAlign = align || 'left'; g.fillText(tr(t), x, y); }
 function japanFrame(x, y, w, hgt) {
@@ -569,19 +584,20 @@ function pieceCard(r, pr) {
   const mv = matchMem[mkey(r)];
   if (mv != null) { text(g, '一致率', 1008, 95, 28, 500, C.soft, 'right'); text(g, mv + '%', 1008, 170, 72, 900, mv >= TIER[0] ? acc : C.ink, 'right'); }
   g.fillStyle = '#ffffff'; g.beginPath(); if (g.roundRect) g.roundRect(60, 260, 960, 640, 28); else g.rect(60, 260, 960, 640); g.fill();
-  const rings = pr.polys.flat();
+  const rings = pr.polys.flat(), fr = focusRings(pr).flat();
   if (r.track) {
-    const A = fitInto(rings.flat().concat(r.fitted), 90, 290, 450, 560);
-    poly(g, rings, A.P, '#eef6f8', C.edge, 2); line(g, r.fitted, A.P, acc, 5);
+    const A = fitInto(fr.concat(r.fitted), 90, 290, 450, 560);
+    g.save(); g.beginPath(); g.rect(60, 260, 500, 640); g.clip(); poly(g, rings, A.P, '#eef6f8', C.edge, 2); line(g, r.fitted, A.P, acc, 5); g.restore();
     const B = fitInto(r.track, 580, 290, 410, 520);
     line(g, r.track, B.P, acc, 5);
     g.fillStyle = C.ink; g.fillRect(600, 850, B.S / 111.32, 5); text(g, '1 km', 600, 838, 24, 700, C.ink);
     text(g, '県の形にはめた軌跡', 90, 885, 24, 500, C.soft); text(g, '実際に走った道', 1000, 885, 24, 500, C.soft, 'right');
   } else {
-    const A = fitInto(rings.flat().concat(r.fitted), 120, 290, 840, 560);
-    poly(g, rings, A.P, '#eef6f8', C.edge, 2); line(g, r.fitted, A.P, acc, 5);
+    const A = fitInto(fr.concat(r.fitted), 120, 290, 840, 560);
+    g.save(); g.beginPath(); g.rect(60, 260, 960, 640); g.clip(); poly(g, rings, A.P, '#eef6f8', C.edge, 2); line(g, r.fitted, A.P, acc, 5); g.restore();
     text(g, view ? `描いた人：${Team.names(view, r)}` : '県の形にはめた軌跡', 540, 885, 26, 500, C.soft, 'center');
   }
+  { const ii = isleInfo(r, pr); if (ii && ii.got.length) text(g, ii.full ? '島まで完全版' : `島 ${ii.got.length} / ${ii.all.length}`, 76, 255, 28, 700, acc); }
   stats(r).forEach(([k, v], i) => { const x = 72 + (i % 2) * 480, y = 990 + Math.floor(i / 2) * 140; text(g, k, x, y, 28, 500, C.soft); text(g, v, x, y + 62, 56, 700, C.ink); });
   text(g, `都道府県ランパズル${view ? '　' + view.team.name : ''}　${byPref.size} / 47`, 1008, 1300, 28, 700, acc, 'right');
   return c;
@@ -687,7 +703,9 @@ function newlyUnlocked() {
 
 // ---------- 重い計算は別スレッドで ----------
 // 判定は間引いた点で十分（どのみち260点に直して比べる）。保存する線は元の点から作る
-const thin = (pts, max) => { if (pts.length <= max) return pts; const k = pts.length / max, out = []; for (let i = 0; i < max; i++) out.push(pts[Math.floor(i * k)]); out.push(pts[pts.length - 1]); return out; };
+const thin1 = (pts, max) => { if (pts.length <= max) return pts; const k = pts.length / max, out = []; for (let i = 0; i < max; i++) out.push(pts[Math.floor(i * k)]); out.push(pts[pts.length - 1]); return out; };
+// 輪が複数あるときは、輪ごとに点の数で分けて間引く（輪の切れ目の印を残す）
+const thin = (pts, max) => { if (pts.length <= max || !pts.some(p => p[2] === 1)) return thin1(pts, max); const ps = Core.pieces(pts); return Core.joinPieces(ps.map(pc => thin1(pc, Math.max(8, Math.floor(max * pc.length / pts.length) - 1)))); };
 function work(msg, onProgress) {
   if (msg.cmd === 'rank') msg = { ...msg, points: thin(msg.points, 4000) };
   return new Promise((resolve, reject) => {
@@ -765,7 +783,8 @@ async function doFit() {
   catch (e) { if (my === job) msg('形合わせに失敗しました：' + e.message, true); return; }
   if (my !== job) return;
   fitFor = pr; $('progRow').hidden = true;
-  $('prev').append(fig(miniSvg(pr.polys.flat(), fitRes.fitted, 10, 0), `${pr.name}に重ねた形（ずれ平均${fitRes.error_km.toFixed(1)} km）`), fig(miniSvg([], fitRes.track, 14, 1), '実際に走った道'));
+  $('prev').append(fig(miniSvg(pr.polys.flat(), fitRes.fitted, 10, 0, focusRings(pr)), `${pr.name}に重ねた形（ずれ平均${fitRes.error_km.toFixed(1)} km）`), fig(miniSvg([], fitRes.track, 14, 1), '実際に走った道'));
+  { const ii = isleInfo({ isl: fitRes.isl }, pr); if (ii) $('prev').append(isleLine(ii, true)); }
   $('save').disabled = false;
 }
 
@@ -795,7 +814,7 @@ $('save').addEventListener('click', async () => {
     rank_top: lastRank ? lastRank[0].id : null, rank_ratio: lastRank && lastRank[1] ? +(lastRank[1].score / lastRank[0].score).toFixed(2) : null,
     real_pref: realPref(parsed.points[0]),
     extent_km: +Math.max((Math.max(...xs) - Math.min(...xs)) * 111.32 * Math.cos(lat * Math.PI / 180), (Math.max(...ys) - Math.min(...ys)) * 110.574).toFixed(2),
-    fitted: fitRes.fitted, track: tr, added: new Date().toISOString(), with_names: parseNames($('withNames').value),
+    fitted: fitRes.fitted, isl: fitRes.isl || [], track: tr, added: new Date().toISOString(), with_names: parseNames($('withNames').value),
   };
   if (view) { await Team.addRun(view, rec); resetAdd(); openPanel(null); return; }
   data.runs.push(rec); data.rep[rec.pref_id] = rec.id; data.sinceBackup = (data.sinceBackup || 0) + 1;
@@ -856,7 +875,8 @@ async function draftFit(id) {
   const cf = fig(miniSvg([], f.track, 14, 1), 'コース（押すと大きな地図）'), holder = h('div', { className: 'tm' });
   holder.append(cf.querySelector('svg')); cf.prepend(holder); cf.classList.add('tfig');
   cf.addEventListener('click', () => { if (navigator.onLine === false) { toast('地図は電波がつながっているときに見られます'); return; } Team.routeMap({ points: dParsed.points, name: dParsed.name || 'コース', author_name: '下書き', distance_km: dParsed.distance / 1000 }); });
-  $('dPrev').append(fig(miniSvg(pr.polys.flat(), f.fitted, 10, 0), `${pr.name}に重ねた形（ずれ ${(f.score * 100).toFixed(1)}%。小さいほど似ている）`), cf);
+  $('dPrev').append(fig(miniSvg(pr.polys.flat(), f.fitted, 10, 0, focusRings(pr)), `${pr.name}に重ねた形（ずれ ${(f.score * 100).toFixed(1)}%。小さいほど似ている）`), cf);
+  { const ii = isleInfo({ isl: f.isl }, pr); if (ii) $('dPrev').append(isleLine(ii, true)); }
   clearMiniMaps(); miniMap(holder, dParsed.points);
 }
 

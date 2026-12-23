@@ -156,6 +156,12 @@ header p{margin:8px 0 0;color:var(--soft)}
 @keyframes wpop{from{opacity:0}to{opacity:1}}
 @media (prefers-reduced-motion:reduce){.wdraw{stroke-dashoffset:0}.wslide.vis .wdraw,.wslide.vis .wpop{animation:none}}
 .langs{display:grid;gap:8px;margin-top:6px}.langs button{min-height:52px;font-size:17px;justify-content:flex-start;padding:0 18px}
+.isles{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:8px 0 4px;font-size:13px}
+.isles b{font-size:13px;margin-right:2px}
+.isles span{padding:3px 9px;border-radius:999px;background:var(--hover);color:var(--soft)}
+.isles span.on{background:var(--done);color:#fff;font-weight:700}
+.isles.full b{background:linear-gradient(90deg,#ff5a36,#e8a800,#3fb98b,#4b8bff);-webkit-background-clip:text;background-clip:text;color:transparent;font-weight:900}
+.isles small{flex-basis:100%;color:var(--soft);line-height:1.6}
 .cform{text-align:left}
 .cform label{display:block;font-size:13px;color:var(--soft);margin:10px 0 4px}
 .cform select,.cform input[type=text],.cform input[type=email],.cform textarea{width:100%;font:inherit;font-size:16px;border-radius:10px;border:1px solid var(--edge);background:var(--sea);color:var(--ink);padding:8px 12px;min-height:44px}
@@ -328,6 +334,7 @@ body.teamview #backup,body.tutview #backup{display:none}
    <div id="bMap" class="bmap"></div>
    <div class="row"><button id="bHere" class="sub" type="button">現在地にする</button><span class="note" id="bWhere"></span></div>
    <div class="row"><label for="bPref">県</label><select id="bPref"></select></div>
+   <div class="row" id="bIsleRow" hidden><label class="chk"><input id="bIsle" type="checkbox" checked><span id="bIsleTxt">島も入れる</span></label></div>
    <div class="row"><label for="bKm">距離</label><input id="bKm" type="range" min="5" max="30" step="1" value="15"><b id="bKmT">15 km</b></div>
    <div class="row"><button id="bGo" type="button">作る</button><button id="bClose" class="sub" type="button">閉じる</button></div>
    <div class="row" id="bProgRow" hidden><div class="bar"><i id="bProg"></i></div><span id="bProgTxt" class="note"></span></div>

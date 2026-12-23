@@ -1,5 +1,26 @@
 [
   {
+    "id": "2026-12-23-v82",
+    "ver": "8.2",
+    "date": "2026-12-23",
+    "title": "島も描けるように",
+    "points": [
+      "本島と一緒に、島も描けるようになりました。対象は、兵庫県（淡路島）、新潟県（佐渡島）、香川県（小豆島）、山口県（周防大島）、熊本県（天草）、長崎県（平戸島・壱岐・中通島・福江島・対馬）、鹿児島県（種子島・屋久島）です",
+      "本島を描いたらウォッチを一時停止して、地図の上で島がある位置まで移動し、再開して島の形を描きます。移動したところは線をつながず、距離にも入りません。島がなくても、今まで通りピースははまります",
+      "島まで全部そろうと「島まで完全版」になります。一致率は、描いた島も合わせた形で出します。チームの「星の数」は完全版で1つ増えます。実績も3つ増えました",
+      "「ルートを作る」で、島も入れたルートを作れます。GPXで保存すると、本島と島が別々の区間になります",
+      "重ねた形の図を、本島（と島）に合わせて大きく出すようにしました。沖縄県や東京都でも本島が小さくなりません"
+    ],
+    "title_en": "Islands can be drawn too",
+    "points_en": [
+      "You can now draw islands along with the main island: Hyogo (Awaji), Niigata (Sado), Kagawa (Shōdoshima), Yamaguchi (Suō-Ōshima), Kumamoto (Amakusa), Nagasaki (Hirado, Iki, Nakadōri, Fukue, Tsushima) and Kagoshima (Tanegashima, Yakushima)",
+      "After the main island, pause your watch, move to where the island sits on the map, resume and draw its shape. The move isn’t drawn or counted. The piece still fits without islands",
+      "With every island drawn you get “Islands complete”. The match score includes the islands you drew. Complete versions add one star in team rankings, and there are 3 new achievements",
+      "“Make a route” can now include islands. Saved GPX files keep the main island and islands as separate segments",
+      "The overlay figure now zooms to the main island (and its islands), so Okinawa and Tokyo no longer look tiny"
+    ]
+  },
+  {
     "id": "2026-12-23-v81",
     "ver": "8.1",
     "date": "2026-12-23",

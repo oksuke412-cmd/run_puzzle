@@ -18,6 +18,9 @@
   const firsts = rs => { const m = new Map(); for (const r of [...rs].sort((a, b) => startOf(a) - startOf(b))) if (!m.has(r.pref_id)) m.set(r.pref_id, r); return [...m.values()]; };
   const SNOWY = [1, 2, 3, 5, 6, 7, 15, 16, 17, 18, 20];
   const all = (rs, ids) => ids.every(id => has(rs, id));
+  // 島を描ける県と島の数（core.js の ISLES と同じ）
+  const ISLE_N = { 15: 1, 28: 1, 35: 1, 37: 1, 42: 6, 43: 1, 46: 2 };
+  const fullIsle = r => ISLE_N[r.pref_id] && (r.isl || []).length >= ISLE_N[r.pref_id];
   // 同じ走りを2回入れても1回と数える：スタートが1分以内で距離の差が1%以内（時刻がない記録は、同じ日で距離の差が1%以内）
   const sameRun = (a, b) => {
     const da = +a.distance_km, db = +b.distance_km;
@@ -61,6 +64,9 @@
     { id: 'thru', cat: 'goal', tier: 4, name: '日本縦断', hint: '北海道から鹿児島まで、埋めた県だけでつなぐ', msg: '北海道から鹿児島まで、ピースが一本の道でつながりました。', test: (rs, P) => connected(rs, P, 1, 46) },
     { id: 'jsea', cat: 'goal', tier: 3, name: '日本海側制覇', hint: '日本海に面した16道府県を埋める', msg: '日本海側の海岸線がすべて描かれました。', test: rs => all(rs, JAPAN_SEA) },
     { id: 'pac', cat: 'goal', tier: 3, name: '太平洋側制覇', hint: '太平洋に面した18都道県を埋める', msg: '太平洋側の海岸線がすべて描かれました。', test: rs => all(rs, PACIFIC) },
+    { id: 'sea1', cat: 'goal', tier: 2, name: '海を渡った画家', hint: '本島と一緒に、島も1つ描く', msg: '本島だけでなく、島の形まで描きました。', test: rs => rs.some(r => (r.isl || []).length > 0) },
+    { id: 'seafull', cat: 'goal', tier: 3, name: '島まで完全版', hint: '島のある県を、島まで全部そろえて1本で描く', msg: '本島も島もそろった、完全版の一枚です。', test: rs => rs.some(fullIsle) },
+    { id: 'seaall', cat: 'goal', tier: 4, name: '島めぐり画伯', hint: '島を描ける7県すべてを、完全版で描く', msg: '佐渡から屋久島まで、島のある7県をすべて完全版で描きました。', test: rs => Object.keys(ISLE_N).every(id => rs.some(r => r.pref_id === +id && fullIsle(r))) },
     { id: 'oki', cat: 'goal', tier: 3, name: '南の島', hint: '沖縄県を埋める', msg: '左上の枠に、沖縄のピースがはまりました。', test: rs => has(rs, 47) },
 
     { id: 'prec', cat: 'secret', tier: 1, name: '精密画家', hint: '海岸線とのずれが県の大きさの1.2%未満', msg: '海岸線との一致度がとても高い一枚です。', test: rs => rs.some(r => r.score != null && r.score < 0.012) },

@@ -7,34 +7,36 @@ importScripts('core.js');
 const OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter'];
 const say = (pct, text) => self.postMessage({ type: 'progress', pct, text });
 
-// 県の本島の形を km にして、なめらかにし、周りの長さを target km にそろえる
-function shapeOf(pref, targetKm) {
-  let best = null, ba = -1;
-  for (const poly of pref.polys) {
-    const R = poly[0]; let a = 0;
-    for (let i = 0; i < R.length; i++) { const p = R[i], q = R[(i + 1) % R.length]; a += p[0] * q[1] - q[0] * p[1]; }
-    if (Math.abs(a) > ba) { ba = Math.abs(a); best = R; }
-  }
-  const lat0 = best.reduce((s, p) => s + p[1], 0) / best.length, kx = 111.32 * Math.cos(lat0 * Math.PI / 180);
-  let P = best.map(p => [p[0] * kx, p[1] * 110.57]);
+// 県の本島（と、一緒に描く島）の形を km にして、なめらかにし、周りの長さの合計を target km にそろえる。
+// 島はすべて本島と同じ縮尺・同じ向きで、本当の位置関係のまま置く
+function ringKm(R, kx) {
+  let P = R.map(p => [p[0] * kx, p[1] * 110.57]);
   if (P.length > 3 && Math.hypot(P[0][0] - P[P.length - 1][0], P[0][1] - P[P.length - 1][1]) < 1e-9) P.pop();   // 閉じた形は最後の点（最初と同じ）を外す
-  let area = 0, per = 0;
-  for (let i = 0; i < P.length; i++) { const p = P[i], q = P[(i + 1) % P.length]; area += p[0] * q[1] - q[0] * p[1]; per += Math.hypot(q[0] - p[0], q[1] - p[1]); }
+  let area = 0; for (let i = 0; i < P.length; i++) { const p = P[i], q = P[(i + 1) % P.length]; area += p[0] * q[1] - q[0] * p[1]; }
   area = Math.abs(area) / 2;
-  const tol = 0.016 * Math.sqrt(area);
-  P = Core.simplify(P, tol); P.push(P[0]);   // 端と端がとなり合う開いた形で減らしてから閉じる
-  let cx = 0, cy = 0; for (const [x, y] of P) { cx += x; cy += y; } cx /= P.length; cy /= P.length;
-  per = 0; for (let i = 1; i < P.length; i++) per += Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]);
-  const k = targetKm / per;
-  P = P.map(([x, y]) => [(x - cx) * k, (y - cy) * k]);
-  // 形の点を、だいたい周りの長さの 1/75 ごとに置き直す（道に寄せる目印）
-  const step = targetKm / 75, out = [];
-  for (let i = 1; i < P.length; i++) {
-    const a = P[i - 1], b = P[i], L = Math.hypot(b[0] - a[0], b[1] - a[1]), n = Math.max(1, Math.round(L / step));
-    for (let j = 0; j < n; j++) out.push([a[0] + (b[0] - a[0]) * j / n, a[1] + (b[1] - a[1]) * j / n]);
-  }
-  let w = 0, hgt = 0; for (const [x, y] of out) { w = Math.max(w, Math.abs(x)); hgt = Math.max(hgt, Math.abs(y)); }
-  return { pts: out, w, h: hgt };
+  P = Core.simplify(P, 0.016 * Math.sqrt(area)); P.push(P[0]);   // 端と端がとなり合う開いた形で減らしてから閉じる
+  let per = 0; for (let i = 1; i < P.length; i++) per += Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]);
+  return { P, per };
+}
+function shapeOf(pref, targetKm, withIsles) {
+  const best = Core.mainRing(pref), IR = withIsles ? Core.isleRings(pref) : [];
+  const lat0 = best.reduce((s, p) => s + p[1], 0) / best.length, kx = 111.32 * Math.cos(lat0 * Math.PI / 180);
+  const rings = [{ key: null, ...ringKm(best, kx) }, ...IR.map(o => ({ key: o.key, name: o.name, ...ringKm(o.ring, kx) }))];
+  const M = rings[0].P; let cx = 0, cy = 0; for (const [x, y] of M) { cx += x; cy += y; } cx /= M.length; cy /= M.length;
+  const k = targetKm / rings.reduce((s, r) => s + r.per, 0);
+  let w = 0, hgt = 0;
+  const parts = rings.map(r => {
+    const P = r.P.map(([x, y]) => [(x - cx) * k, (y - cy) * k]), perK = r.per * k;
+    // 形の点を、だいたい周りの長さの 1/75 ごとに置き直す（道に寄せる目印）。小さい島も24点以上にする
+    const step = Math.min(targetKm / 75, perK / 24), out = [];
+    for (let i = 1; i < P.length; i++) {
+      const a = P[i - 1], b = P[i], L = Math.hypot(b[0] - a[0], b[1] - a[1]), n = Math.max(1, Math.round(L / step));
+      for (let j = 0; j < n; j++) out.push([a[0] + (b[0] - a[0]) * j / n, a[1] + (b[1] - a[1]) * j / n]);
+    }
+    for (const [x, y] of out) { w = Math.max(w, Math.abs(x)); hgt = Math.max(hgt, Math.abs(y)); }
+    return { key: r.key, name: r.name, pts: out, perK };
+  });
+  return { parts, pts: parts[0].pts, w, h: hgt };
 }
 
 async function fetchRoads(s, w, n, e) {
@@ -127,7 +129,7 @@ function railCross(G, pts) {
 }
 
 // 形を (lon0, lat0) を中心に f 倍で置いて、道に沿ったルートにする
-function trace(G, S, lon0, lat0, f) {
+function trace1(G, S, lon0, lat0, f) {
   const wp = [];
   for (const [x, y] of S) { const n = snap(G, lon0 + x * 1000 * f / G.kx, lat0 + y * 1000 * f / G.ky); if (n >= 0 && wp[wp.length - 1] !== n) wp.push(n); }
   if (wp.length < 4) return null;
@@ -145,10 +147,23 @@ function trace(G, S, lon0, lat0, f) {
   return { pts, L };
 }
 
+// 本島と島を、同じ中心・同じ倍率で道に沿わせる。島がなぞれなければ、その島は抜かす
+function trace(G, sh, lon0, lat0, f) {
+  const m = trace1(G, sh.parts[0].pts, lon0, lat0, f); if (!m) return null;
+  const loops = [{ key: null, pts: m.pts }], miss = []; let L = m.L;
+  for (const pt of sh.parts.slice(1)) { const r = trace1(G, pt.pts, lon0, lat0, f); if (!r || r.L < pt.perK * 1000 * f * 0.4) { miss.push(pt.key); continue; } loops.push({ key: pt.key, pts: r.pts, want: pt.pts.map(([x, y]) => [lon0 + x * 1000 * f / G.kx, lat0 + y * 1000 * f / G.ky]), size: pt.perK * 1000 * f / 4 }); L += r.L; }
+  return { loops, L, miss };
+}
+// なぞった島の線が、置きたかった島の形からどれだけずれたか（島の大きさで割る）
+function isleErr(G, got, want, size) {
+  const d = (A, B) => { let s = 0; for (let i = 0; i < A.length; i++) { let m = 1e18; for (const b of B) { const v = G.dist(A[i], b); if (v < m) m = v; } s += m; } return s / A.length; };
+  return (d(got, want) + d(want, got)) / 2 / Math.max(size, 1);
+}
+
 self.onmessage = async ev => {
-  const { center, pref, km } = ev.data;
+  const { center, pref, km, isles } = ev.data;
   try {
-    const target = km * 1000, sh = shapeOf(pref, km);
+    const target = km * 1000, sh = shapeOf(pref, km, isles);
     // 置く場所を少しずつずらす幅と、読み込む範囲
     const span = km / 12, half = Math.max(sh.w, sh.h) * 0.9 + span + 0.6;   // km
     const lat0 = center[1], kx = 111.32 * Math.cos(lat0 * Math.PI / 180), ky = 110.57;
@@ -163,12 +178,13 @@ self.onmessage = async ev => {
     for (const [dx, dy] of offs) {
       const lon = center[0] + dx / kx, lat = center[1] + dy / ky;
       let f = 0.7, r = null;
-      for (let k = 0; k < 4; k++) { r = trace(G, sh.pts, lon, lat, f); if (!r) break; if (Math.abs(r.L - target) < target * 0.02) break; f *= target / r.L; }
+      for (let k = 0; k < 4; k++) { r = trace(G, sh, lon, lat, f); if (!r) break; if (Math.abs(r.L - target) < target * 0.02) break; f *= target / r.L; }
       done++;
       say(25 + 70 * done / offs.length, `形を合わせています…（${done} / ${offs.length}）`);
       if (!r) continue;
-      const score = Core.fitToPref(r.pts, pref, true).score, rail = railCross(G, r.pts);
-      cands.push({ pts: r.pts, L: r.L, score, rail, cost: score + rail * 0.004 + Math.abs(r.L - target) / target * 0.05 });
+      const main = r.loops[0].pts, score = Core.fitToPref(main, pref, true).score;
+      let rail = 0, ie = 0; for (const lp of r.loops) { rail += railCross(G, lp.pts); if (lp.want) ie += Math.min(0.3, isleErr(G, lp.pts, lp.want, lp.size)); }
+      cands.push({ loops: r.loops, L: r.L, score, rail, miss: r.miss, cost: score + rail * 0.004 + Math.abs(r.L - target) / target * 0.05 + ie * 0.05 + r.miss.length * 0.0125 });
     }
     if (!cands.length) throw new Error('no_route');
     cands.sort((a, b) => a.cost - b.cost);
@@ -176,14 +192,22 @@ self.onmessage = async ev => {
     const pick = [];
     for (const c of cands) { if (pick.every(p => Math.abs(p.L - c.L) > 50 || Math.abs(p.score - c.score) > 0.0005)) pick.push(c); if (pick.length === 3) break; }
     // スタートは、押した場所にいちばん近い点にする
+    // 島は、ひとつ前の輪の終わりにいちばん近い島から順に回る（移動がいちばん短くなるように）
+    const rot = (pts, at) => { let p = pts.slice(0, -1), bi = 0, bd = 1e18; p.forEach((q, i) => { const d = G.dist(q, at); if (d < bd) { bd = d; bi = i; } }); p = p.slice(bi).concat(p.slice(0, bi)); p.push(p[0]); return { p, bd }; };
     for (const c of pick) {
-      let p = c.pts.slice(0, -1), bi = 0, bd = 1e18;
-      p.forEach((q, i) => { const d = G.dist(q, center); if (d < bd) { bd = d; bi = i; } });
-      p = p.slice(bi).concat(p.slice(0, bi)); p.push(p[0]);
-      c.pts = p.map(([a, b]) => [+a.toFixed(5), +b.toFixed(5)]); c.startM = Math.round(bd);
+      const first = rot(c.loops[0].pts, center), out = [first.p]; c.startM = Math.round(first.bd);
+      let rest = c.loops.slice(1), at = first.p[first.p.length - 1], move = 0;
+      while (rest.length) {
+        let bi = 0, bd = 1e18; rest.forEach((lp, i) => { for (const q of lp.pts) { const d = G.dist(q, at); if (d < bd) { bd = d; bi = i; } } });
+        const r = rot(rest[bi].pts, at); move += r.bd; out.push(r.p); at = r.p[r.p.length - 1]; rest.splice(bi, 1);
+      }
+      c.pts = Core.joinPieces(out.map(p => p.map(([a, b]) => [+a.toFixed(5), +b.toFixed(5)])));
+      c.moveM = Math.round(move);
     }
+    // 島まで入っているかは、ふつうの判定と同じ計算で確かめる
+    if (sh.parts.length > 1) for (const [i, c] of pick.entries()) { say(96 + i, '島の形を確かめています…'); try { c.isl = Core.fitToPref(c.pts, pref, false).isl; } catch (e) { c.isl = []; } }
     say(100, 'できました');
-    self.postMessage({ type: 'done', result: pick.map(c => ({ pts: c.pts, km: +(c.L / 1000).toFixed(2), score: c.score, rail: c.rail, startM: c.startM })) });
+    self.postMessage({ type: 'done', result: pick.map(c => ({ pts: c.pts, km: +(c.L / 1000).toFixed(2), score: c.score, rail: c.rail, startM: c.startM, moveM: c.moveM || 0, isl: c.isl || [] })) });
   } catch (e) {
     self.postMessage({ type: 'error', error: String(e && e.message || e) });
   }
